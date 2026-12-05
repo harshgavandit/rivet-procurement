@@ -18,6 +18,8 @@ docker compose up --build -d
 docker compose ps
 ```
 
+On macOS or Linux, use `cp .env.example .env` for the third command.
+
 Open [Rivet locally](http://127.0.0.1:8188). The first startup creates and seeds the database. The bootstrap container finishes after setup. The web, API, worker, and database stay running.
 
 The app works with the built-in demo data when the API key is blank. For live document extraction and semantic search, set `OPENAI_API_KEY` and `OPENAI_MODEL` in your local `.env` before starting Compose. Keep that file local. Startup refreshes policy search when you switch between demo and live modes. Use `docker compose down` to stop the app and keep its data.
@@ -60,19 +62,33 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 
 ## Decisions
 
+**What we chose**
+
 | Choice | Why |
 | --- | --- |
-| One PostgreSQL database | It holds the records, policy search, and saved job progress. A separate search database or job broker would add more services to run. |
-| A small job runner | The four steps are fixed and easy to follow in the app. A general agent framework would add moving parts for this workflow. |
-| Application code calculates prices and checks rules | Reviewers can reproduce the numbers and see why a quote passed. A person approves the quote and a buyer explicitly issues the order. |
-| Selectable text for PDF, TXT, and Markdown | Reviewers can verify citations against the original page. Image-only PDFs would also need OCR. |
+| One PostgreSQL database | It holds the records, policy search, and saved job progress. Row-level security on every tenant table means a missing `WHERE org_id` cannot leak data between organizations. |
+| A small durable job runner | Four fixed steps with row locks, leases, and saved results per step. A buyer can resume from the failed step, and the history shows each attempt. |
+| AI reads, code decides | The model extracts terms, finds policy passages, and picks read-only tools. Application code calculates prices, applies the rules, and ranks quotes, so reviewers can reproduce every number. |
+| Evidence before trust | Every extracted value and every policy citation must match the source text exactly. In live mode the model also reads each quote alongside a deterministic parser, and any disagreement sends the quote to a person. |
+| Separate duties | The approver cannot be the author or the buyer who ran the analysis. The buyer who issues the order cannot be the approver. This also applies to organization admins, who hold both buyer and reviewer permissions. |
+
+**What we skipped, and why**
+
+| Skipped | Why |
+| --- | --- |
+| LangChain and LangGraph | The workflow is a fixed four-step pipeline that has to survive restarts and keep an audit trail. A framework graph would still need the same PostgreSQL state and locks, and would add a second source of truth. We call the OpenAI SDK directly with structured outputs and strict function tools. |
+| A separate vector database or queue | One transactional store avoids reconciling job messages with committed records. pgvector exact search is easy to verify at this data size. |
+| OCR for scanned PDFs | Citations must point at selectable source text. Image-only uploads are rejected with a clear message. |
+| Multi-currency, supplier email, ERP export, SSO | These are outside this synthetic workspace. The order snapshot keeps everything needed to add an export later. |
 
 ## Tests
 
-| Check | Result |
-| --- | --- |
-| Python and PostgreSQL tests | 28 passed. They cover tenant access, role permissions, quote validation, prices, approval, current delivery dates, duplicate confirmations, and recovery. |
-| Browser tests | 6 passed in demo mode and 6 passed with live OpenAI. They cover the full purchase flow, return-to-author edits, policy citations, supplier comparison, mobile navigation, and administrator access. |
-| Live AI evaluation | 25 scenarios passed, including the quote that tries to influence the recommendation and a purchase that needs an item-specific policy check. Each case records the expected result, what happened, latency, tokens, and estimated cost. |
+| Check | Where it runs | Result |
+| --- | --- | --- |
+| Python and PostgreSQL tests | Demo mode with a dedicated database | 44 passed. They cover tenant isolation, role permissions, separation of duties, agreement between the AI reader and the parser, prices, approval, duplicate confirmations, workflow recovery, and session cleanup. |
+| Browser tests | Demo mode against Docker Compose | 6 passed. The suite covers purchase requests through order issuance, supplier comparison, policy citations, mobile navigation, and administrator access. |
+| Browser tests | Live OpenAI mode against Docker Compose | The same 6 tests passed using the configured OpenAI model. The manual browser check also verified that an admin could approve the buyer's run and that the buyer could prepare the order. |
+| AI evaluation (offline) | `AI_MODE=demo` | 24 of 24 scenarios passed. Demo mode uses the fixture parser and hashed embeddings, so token and cost values are zero by design. |
+| AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 5, 2026, 25 of 25 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. The run recorded 15,118 tokens at an estimated $0.00277516. |
 
 See the [evaluation report](evaluation/RESULTS.md), [test commands](docs/TESTING.md), and [GitHub Actions runs](https://github.com/harshgavandit/rivet-procurement/actions).

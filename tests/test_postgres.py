@@ -443,3 +443,59 @@ def test_order_confirmation_requires_current_delivery_and_active_supplier(client
     issued = client.post(f"/api/order-proposals/{refreshed.json()['id']}/confirm", headers=buyer)
     assert issued.status_code == 201
     assert "approval_returned" in [entry["action"] for entry in issued.json()["snapshot"]["approval_history"]]
+
+
+def test_organization_admin_cannot_award_own_analysis_or_issue_own_approval(client, roles):
+    employee, _ = roles["employee"]
+    buyer, _ = roles["buyer"]
+    admin, _ = roles["admin"]
+    reviewer, _ = roles["approver"]
+    request = make_request(client, employee)
+    path = f"/api/requests/{request['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    for supplier in client.get("/api/suppliers?active=true", headers=buyer).json()[:2]:
+        assert upload(client, buyer, request["id"], supplier["id"], "sod.txt", quotation_text(ITEM)).status_code == 201
+
+    def analyse(headers):
+        assert client.post(path + "/run", headers=headers).status_code == 202
+        for _ in range(3):
+            assert tick(request["org_id"])
+        return client.get(path, headers=reviewer).json()["workflow"]["stages"][2]["result"]["recommended_quote_id"]
+
+    candidate = analyse(admin)
+    approval = {"action": "approve", "comment": "Best eligible landed cost.", "quote_id": candidate}
+    denied = client.post(path + "/review", headers=admin, json=approval)
+    assert denied.status_code == 403 and "ran this analysis" in denied.json()["detail"]
+    assert client.post(path + "/review", headers=reviewer, json={"action": "request_changes",
+                                                                 "comment": "Independent review needed."}).status_code == 200
+
+    candidate = analyse(buyer)
+    assert client.post(path + "/review", headers=admin, json={**approval, "quote_id": candidate}).status_code == 200
+    blocked = client.post(path + "/order-proposal", headers=admin)
+    assert blocked.status_code == 403 and "approved this quote" in blocked.json()["detail"]
+    proposal = client.post(path + "/order-proposal", headers=buyer)
+    assert proposal.status_code == 201, proposal.text
+    order = client.post(f"/api/order-proposals/{proposal.json()['id']}/confirm", headers=buyer).json()
+    assert client.patch(f"/api/orders/{order['id']}", headers=buyer, json={"status": "acknowledged"}).status_code == 200
+    history = [item["action"] for item in client.get(path, headers=buyer).json()["history"]]
+    assert history[-1] == "order_acknowledged"
+
+
+def test_search_text_is_matched_literally(client, roles):
+    buyer, _ = roles["buyer"]
+    everything = client.get("/api/requests?limit=200", headers=buyer).json()
+    assert everything and client.get("/api/requests?q=%25&limit=200", headers=buyer).json() == []
+    assert client.get("/api/suppliers?q=_", headers=buyer).json() == []
+
+
+def test_worker_housekeeping_purges_expired_sessions_and_rate_windows(client, roles):
+    from rivet.security import digest
+    from rivet.workflow import purge_expired
+
+    _, buyer = roles["buyer"]
+    with connection(bootstrap=True) as db:
+        db.execute("insert into sessions values(%s,%s,now()-interval '1 minute')", (digest("expired-token"), buyer["id"]))
+        db.execute("insert into rate_windows values('qa-stale',1,1)")
+        purge_expired(db)
+        assert not db.execute("select 1 from sessions where token_hash=%s", (digest("expired-token"),)).fetchone()
+        assert not db.execute("select 1 from rate_windows where key='qa-stale'").fetchone()

@@ -27,6 +27,10 @@ def review(db, user, request_id, body: Review):
         raise HTTPException(409, "This request is not awaiting approval")
     snapshot = None
     if body.action == "approve":
+        # Segregation of duties: an organization admin holds both buyer and reviewer
+        # permissions, so the person who assembled this analysis cannot also award it.
+        if user["id"] == work["created_by"]:
+            raise HTTPException(403, "The buyer who ran this analysis cannot approve it. Ask another reviewer.")
         if not body.quote_id:
             raise HTTPException(422, "Select a quotation to approve")
         evidence = work["stages"][2]["result"]
@@ -102,7 +106,9 @@ def preview_order(db, user, request_id):
     return {"requires_confirmation": True, "request_id": str(request_id), "approved": approval["snapshot"]}
 
 
-def check_issuable(db, approval):
+def check_issuable(db, approval, user):
+    if approval["author_id"] == user["id"]:
+        raise HTTPException(403, "The reviewer who approved this quote cannot also issue its purchase order.")
     snapshot = approval["snapshot"]
     supplier = db.execute("select active from suppliers where id=%s for share", (snapshot["supplier_id"],)).fetchone()
     if not supplier or not supplier["active"]:
@@ -129,7 +135,7 @@ def propose(db, user, request_id):
     request, approval = approval_for(db, user, request_id, lock=True)
     if request["status"] != "approved":
         raise HTTPException(409, "This request already has a purchase order")
-    check_issuable(db, approval)
+    check_issuable(db, approval, user)
     proposal = db.execute(
         """insert into tool_proposals(org_id,request_id,approval_id,actor_id)
            values(%s,%s,%s,%s) on conflict(org_id,approval_id) do update
@@ -152,7 +158,7 @@ def issue(db, user, proposal_id):
         raise HTTPException(409, "Prepare a fresh order proposal before confirming")
     if request["status"] != "approved":
         raise HTTPException(409, "This purchase order has already been issued")
-    check_issuable(db, approval)
+    check_issuable(db, approval, user)
     snapshot = approval["snapshot"]
     history = db.execute(
         "select author_name,action,comment,created_at from decisions where request_id=%s order by created_at",

@@ -56,7 +56,24 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
       - run: docker compose up --build -d
-      - run: curl --fail --silent http://127.0.0.1:8188/api/health
+      - name: Check that the web proxy follows a replaced API container
+        run: |
+          health_url=http://127.0.0.1:8188/api/health
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 "$health_url"
+          web_id=$(docker compose ps -q web)
+          api_id=$(docker compose ps -q api)
+          api_address() { docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
+          old_address=$(api_address "$api_id")
+          docker compose stop api
+          # Occupy the released address so this also checks DNS refresh after an IP change.
+          docker compose run --no-deps --rm -d --name rivet-proxy-address-holder --entrypoint sleep api 120
+          trap 'docker stop rivet-proxy-address-holder >/dev/null 2>&1 || true' EXIT
+          docker compose up -d --no-deps --force-recreate api
+          new_api_id=$(docker compose ps -q api)
+          test "$api_id" != "$new_api_id"
+          test "$old_address" != "$(api_address "$new_api_id")"
+          test "$web_id" = "$(docker compose ps -q web)"
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 "$health_url"
       - run: npm run test:e2e
         working-directory: frontend
       - run: docker compose logs --tail 30 bootstrap api worker

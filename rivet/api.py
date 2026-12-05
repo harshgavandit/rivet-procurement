@@ -23,6 +23,13 @@ from .tools import dispatch, select_tool
 from .workflow import get_workflow, load_stages, queue, quotes_for
 
 app = FastAPI(title="Rivet Procurement", version="1.0.0")
+
+
+def like(text):
+    """Match user search text literally inside an ILIKE pattern."""
+    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 LOG = logging.getLogger("rivet.api")
 MAX_BODY = 3 * 1024 * 1024
 
@@ -180,7 +187,7 @@ def list_requests(user: User, status: str = "", q: str = Query("", max_length=16
                where (%s::uuid is null or r.owner_id=%s) and (%s='' or r.status=%s)
                  and (%s='' or concat(r.title,' ',r.department,' PR-',r.number) ilike %s)
                order by r.updated_at desc,r.number desc limit %s offset %s""",
-            (owner, owner, status, status, q, f"%{q}%", limit, offset),
+            (owner, owner, status, status, q, like(q), limit, offset),
         ).fetchall()
 
 
@@ -391,7 +398,7 @@ def suppliers(user: User, q: str = Query("", max_length=160), category: str = Qu
         return db.execute(
             """select * from suppliers where (%s='' or concat(name,' ',category,' ',products::text) ilike %s)
                and (%s='' or category=%s) and (%s::boolean is null or active=%s)
-               order by name limit %s offset %s""", (q, f"%{q}%", category, category, active, active, limit, offset),
+               order by name limit %s offset %s""", (q, like(q), category, category, active, active, limit, offset),
         ).fetchall()
 
 
@@ -612,6 +619,9 @@ def update_order(order_id: UUID, body: OrderStatus, user: User):
         transitions = {"issued": {"acknowledged", "cancelled"}, "acknowledged": {"received", "cancelled"}}
         if body.status not in transitions.get(row["status"], set()):
             raise HTTPException(409, "This order status transition is not allowed")
+        request = get_request(db, user, row["request_id"])
+        add_decision(db, user, request, f"order_{body.status}",
+                     f"Purchase order PO-{row['number']:04d} marked {body.status}.")
         return db.execute("update orders set status=%s where id=%s returning *", (body.status, order_id)).fetchone()
 
 

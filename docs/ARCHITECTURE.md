@@ -25,7 +25,7 @@ flowchart TB
     subgraph WORKFLOW["Saved workflow steps"]
         direction TB
         WORK["Background worker<br/>Saves progress and retries failed steps"]
-        EXT["Document extraction agent<br/>OpenAI structured output and source checks"]
+        EXT["Document extraction agent<br/>OpenAI structured output, parser cross-check and source checks"]
         CMP["Supplier comparison agent<br/>Total price and supplier scores"]
         POL["Policy verification agent<br/>Purchasing rules and source links"]
         WORK --> EXT --> CMP --> POL
@@ -90,10 +90,12 @@ Adding one unit keeps same-day and zero-cost offers well-defined. The score uses
 | Risk | Control |
 | --- | --- |
 | Wrong organization | The authenticated session assigns the tenant context. Tenant SQL uses declared foreign keys, transaction-local scope, and forced row-level security. Employees see their own request records and associated workflow executions. Platform administrators provision workspaces without reading tenant purchasing data. |
-| Injected instructions in a quote | Files enter the system as data. Clearly instruction-like lines are flagged and excluded from model inputs. Provider calls use structured extraction without tools. Commercial facts must be supported by literal evidence. Review is mandatory and deterministic controls decide eligibility and ranking. |
+| Injected instructions in a quote | Files enter the system as data. Clearly instruction-like lines are flagged and excluded from model inputs. Provider calls use structured extraction without tools. Commercial facts must be supported by literal evidence. In live mode the model and a deterministic parser read the quote independently, and any disagreement on a SKU, quantity, price or term needs human correction. Review is mandatory and deterministic controls decide eligibility and ranking. |
 | Unfounded policy answer | The app checks each quoted passage against the stored organization document. In live mode it also searches for policies specific to the request's department and items. If a cited requirement needs a closer look, the reviewer must verify it before approving. The issued order keeps those notes. Newly uploaded policies require a fresh analysis before an open review can be approved. The configured numeric rules still decide whether a quote is eligible. |
 | Unapproved tool actions | The server checks the user's role and the tool inputs. The assistant can look up a supplier, search policies, or read an approved draft preview. The buyer uses a separate confirmation button to issue an order. |
+| One person controlling a purchase | The request author cannot decide its review. The buyer who ran the analysis cannot approve it, and the approver cannot issue the order. Organization admins hold both buyer and reviewer permissions, so these checks apply to them too. Order status changes are added to the request history. |
 | Two confirmations for one request | PostgreSQL allows one order per request. Repeating the same valid confirmation returns the order already issued. |
+| Stale credentials | The worker removes expired sessions and old rate-limit windows every ten minutes. |
 | Sensitive diagnostics | The AI log contains the operation, provider, model, timing, token usage, estimated price, and sanitized error code. Uploaded text and prompts are omitted from operational traces. |
 
 The highlighted instruction warning helps reviewers spot suspicious text. The worker applies the same pricing and policy rules to every offer. A reviewer can inspect the source and request a correction if a document is ambiguous.

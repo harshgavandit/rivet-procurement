@@ -96,10 +96,10 @@ class Evaluation:
 
     def exact_price(self, extension):
         quote, alerts = self.extract(f"quote.{extension}", quotation_text(ITEM, unit="31.20", shipping="12.50"))
-        assert quote and not alerts
-        assert quote.items[0].sku == ITEM["sku"] and quote.items[0].quantity == 6
-        assert quote.delivery_days == 8 and quote.payment_days == 30
-        assert price(quote)["total"] == "215.14"
+        assert quote and not alerts, f"Quotation evidence failed validation: {', '.join(alerts)}"
+        assert quote.items[0].sku == ITEM["sku"] and quote.items[0].quantity == 6, "SKU or quantity differed from the fixture."
+        assert quote.delivery_days == 8 and quote.payment_days == 30, "Delivery or payment days differed from the fixture."
+        assert price(quote)["total"] == "215.14", "Landed cost differed from the expected total."
         return "Six units at $31.20, 8-day delivery and Net 30 extracted. Landed total was $215.14."
 
     def prose_extraction(self):

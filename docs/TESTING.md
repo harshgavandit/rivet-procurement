@@ -39,6 +39,18 @@ $env:BOOTSTRAP_DATABASE_URL = 'postgresql://rivet:rivet-local@127.0.0.1:55438/ri
 .\.venv\Scripts\python -m pytest -q
 ```
 
+## Offline AI evaluation
+
+The same harness runs without an API key. It uses the fixture parser and hashed embeddings, so it checks the application logic and controls but not model quality. Write the output to a separate folder so the committed live report stays intact:
+
+```powershell
+docker compose exec db createdb -U rivet rivet_demo_eval
+$env:AI_MODE = 'demo'
+$env:DATABASE_URL = 'postgresql://rivet_app:rivet-app-local@127.0.0.1:55438/rivet_demo_eval'
+$env:BOOTSTRAP_DATABASE_URL = 'postgresql://rivet:rivet-local@127.0.0.1:55438/rivet_demo_eval'
+.\.venv\Scripts\python -m evaluation.run --output evaluation/offline
+```
+
 ## Live AI evaluation
 
 Use the same virtual environment and keep your OpenAI key and model in the local `.env`. Run these commands from the project root:

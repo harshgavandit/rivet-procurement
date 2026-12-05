@@ -1,7 +1,9 @@
 import logging
+import tempfile
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 
 from .ai import AIError, Trace
 from .db import connection, jsonb
@@ -11,6 +13,7 @@ from .policy import request_policy_evidence
 
 STAGES = ("document_extraction", "supplier_comparison", "policy_verification", "human_review")
 LOG = logging.getLogger("rivet.worker")
+WORKER_HEARTBEAT = Path(tempfile.gettempdir()) / "rivet-worker.heartbeat"
 
 
 def score(rows, weights):
@@ -265,14 +268,36 @@ def tick(org_id, executor=run_stage):
     return True
 
 
+def purge_expired(db):
+    """Drop expired sessions and rate-limit windows older than one hour."""
+    db.execute("delete from sessions where expires_at<now()")
+    db.execute("delete from rate_windows where bucket<floor(extract(epoch from now())/60)-60")
+
+
+def worker_healthy():
+    try:
+        # A single extraction stage can process several uploads with bounded provider timeouts.
+        return time.time() - WORKER_HEARTBEAT.stat().st_mtime < 240
+    except FileNotFoundError:
+        return False
+
+
 def run_forever():
+    WORKER_HEARTBEAT.unlink(missing_ok=True)
+    housekeeping = 0.0
     while True:
         try:
+            if time.monotonic() - housekeeping > 600:
+                with connection() as db:
+                    purge_expired(db)
+                housekeeping = time.monotonic()
             with connection() as db:
                 organizations = db.execute("select id from organizations order by id").fetchall()
+            WORKER_HEARTBEAT.touch()
             worked = False
             for organization in organizations:
                 worked = tick(organization["id"]) or worked
+                WORKER_HEARTBEAT.touch()
         except Exception:
             LOG.warning("worker database unavailable; retrying")
             worked = False
