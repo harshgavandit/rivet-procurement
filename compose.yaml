@@ -23,6 +23,7 @@ services:
       - path: .env
         required: false
     environment:
+      AI_MODE: ${AI_MODE:-auto}
       DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
       BOOTSTRAP_DATABASE_URL: postgresql://rivet:rivet-local@db:5432/rivet
       APP_DB_PASSWORD: rivet-app-local
@@ -36,6 +37,7 @@ services:
       - path: .env
         required: false
     environment:
+      AI_MODE: ${AI_MODE:-auto}
       DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
     depends_on:
       bootstrap:
@@ -53,6 +55,7 @@ services:
       - path: .env
         required: false
     environment:
+      AI_MODE: ${AI_MODE:-auto}
       DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
     depends_on:
       bootstrap:
