@@ -1,0 +1,8 @@
+Supplier quotation
+Currency: USD
+HYD-040 | High-pressure hydraulic hose | 40 | 125.00
+Tax: 8.25%
+Shipping: 45.00
+Delivery: 8 days
+Payment: Net 30 days
+Condition: Returns accepted within 30 days for unopened inventory.

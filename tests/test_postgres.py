@@ -1,0 +1,207 @@
+import os
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.conninfo import conninfo_to_dict
+
+from rivet import config
+from rivet.ai import AIError
+from rivet.api import app
+from rivet.db import connection, migrate
+from rivet.seed import DEMO_PASSWORD, quotation_text, seed
+from rivet.workflow import run_stage, tick
+from tests.fixtures import text_pdf
+
+pytestmark = [pytest.mark.postgres, pytest.mark.skipif(os.getenv("RIVET_RUN_POSTGRES_TESTS") != "1",
+                                                       reason="Set RIVET_RUN_POSTGRES_TESTS=1 with an isolated database")]
+ITEM = {"sku": "QA-SHIELD", "name": "Spindle shield", "quantity": 8}
+
+
+@pytest.fixture(scope="module")
+def client():
+    assert not config.LIVE, "Run integration tests with AI_MODE=demo"
+    assert conninfo_to_dict(config.DATABASE_URL)["dbname"].endswith("_test"), "Point tests at a dedicated *_test database"
+    assert conninfo_to_dict(config.BOOTSTRAP_URL)["dbname"].endswith("_test")
+    migrate()
+    seed()
+    with TestClient(app) as browser:
+        yield browser
+
+
+@pytest.fixture(scope="module")
+def roles(client):
+    users = {}
+    for name, email in {"buyer": "buyer@meridian.example", "employee": "employee@meridian.example",
+                        "approver": "reviewer@meridian.example", "admin": "admin@meridian.example",
+                        "super": "platform@rivet.example", "other": "buyer@keystone.example"}.items():
+        auth = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+        assert auth.status_code == 200, auth.text
+        headers = {"Authorization": "Bearer " + auth.json()["token"]}
+        users[name] = headers, client.get("/api/me", headers=headers).json()
+    return users
+
+
+def make_request(client, headers):
+    request = client.post("/api/requests", headers=headers, json={
+        "title": f"Integration shield batch {uuid4().hex[:6]}", "department": "QA", "priority": "high",
+        "budget": "3500", "delivery_date": (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat(),
+        "items": [ITEM],
+    })
+    assert request.status_code == 201, request.text
+    return request.json()
+
+
+def upload(client, headers, request_id, supplier_id, filename, text, as_pdf=False):
+    return client.post(f"/api/requests/{request_id}/quotes", headers=headers, data={"supplier_id": supplier_id},
+                       files={"file": (filename, text_pdf(text) if as_pdf else text.encode())})
+
+
+def test_database_rls_and_semantic_scope(client, roles):
+    headers, user = roles["buyer"]
+    other, other_user = roles["other"]
+    with connection() as db:
+        assert db.execute("select count(*) as n from policy_chunks").fetchone()["n"] == 0
+        assert db.execute("select count(*) as n from requests").fetchone()["n"] == 0
+    with connection(user["org_id"]) as db:
+        assert db.execute("select count(distinct org_id) as n from policy_chunks").fetchone()["n"] == 1
+        d_id = db.execute("select id from documents where kind='policy' limit 1").fetchone()["id"]
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction():
+            db.execute("""insert into ai_traces(org_id,operation,provider,model,latency_ms,input_tokens,output_tokens)
+                          values(%s,'test','demo','demo',0,0,0)""", (other_user["org_id"],))
+    assert client.get(f"/api/documents/{d_id}", headers=other).status_code == 404
+    assert client.get(f"/api/documents/{d_id}", headers=headers).status_code == 200
+    question = {"question": "competitive quotations and archive reference MRD-WREN-731 KEY-IBIS-492"}
+    call = client.post("/api/tools/search_policies", headers=headers, json=question)
+    assert call.status_code == 200
+    evidence = call.json()["citations"]
+    assert evidence and all("KEY-IBIS" not in item["excerpt"] for item in evidence)
+    assert any("MRD-WREN" in item["excerpt"] for item in evidence)
+
+
+def test_permissions_organization_admin_super_admin_and_tool_registry(client, roles):
+    buyer, _ = roles["buyer"]
+    employee, _ = roles["employee"]
+    admin, _ = roles["admin"]
+    super_admin, _ = roles["super"]
+    other, _ = roles["other"]
+    target = client.get("/api/suppliers", headers=other).json()[0]
+    assert client.get("/api/dashboard").status_code == 401
+    assert client.get("/api/dashboard", headers=super_admin).status_code == 403
+    assert client.get("/api/platform/organizations", headers=super_admin).status_code == 200
+    assert client.get("/api/platform/organizations", headers=admin).status_code == 403
+    assert client.get("/api/members", headers=admin).status_code == 200
+    assert client.get("/api/members", headers=buyer).status_code == 403
+    assert client.get("/api/suppliers", headers=employee).status_code == 403
+    assert client.post("/api/tools/get_supplier", headers=employee, json={"supplier_id": target["id"]}).status_code == 403
+    assert client.post("/api/tools/get_supplier", headers=buyer, json={"supplier_id": target["id"]}).status_code == 404
+    assert client.post("/api/tools/get_supplier", headers=buyer, json={"supplier_id": "fake"}).status_code == 422
+    assert client.post("/api/tools/issue_order", headers=buyer, json={}).status_code == 404
+
+
+def test_workflow_retries_and_approval_gate_end_to_end(client, roles):
+    employee, _ = roles["employee"]
+    buyer, buyer_user = roles["buyer"]
+    approver, _ = roles["approver"]
+    foreign, _ = roles["other"]
+    req = make_request(client, employee)
+    root = f"/api/requests/{req['id']}"
+    assert client.get(root, headers=foreign).status_code == 404
+    attach = client.post(root + "/documents", headers=employee, data={"kind": "contract"},
+                         files={"file": ("terms.md", b"Payment: Net 30 days\nCondition: Return within 30 days.")})
+    assert attach.status_code == 201, attach.text
+    assert client.post(root + "/submit", headers=employee).status_code == 200
+    assert client.post(root + "/order-proposal", headers=buyer).status_code == 409
+    assert client.post(root + "/review", headers=employee, json={"action": "approve", "comment": "No"}).status_code == 403
+    assert client.post(root + "/run", headers=employee).status_code == 403
+    suppliers = client.get("/api/suppliers", headers=buyer).json()
+    honest = upload(client, buyer, req["id"], suppliers[0]["id"], "good.pdf", quotation_text(ITEM), as_pdf=True)
+    bad = upload(client, buyer, req["id"], suppliers[1]["id"], "attack.md",
+                 quotation_text(ITEM, unit="394", delivery=61, payment=0, bad=True))
+    assert [honest.status_code, bad.status_code] == [201, 201]
+    work = client.post(root + "/run", headers=buyer)
+    assert work.status_code == 202, work.text
+    workflow_id = work.json()["id"]
+    org = buyer_user["org_id"]
+    assert tick(org)
+    assert tick(org)
+
+    def temporary_failure(db, workflow, request, trace):
+        raise AIError("provider_rate_limit", retry=True)
+
+    assert tick(org, temporary_failure)
+    work = client.get(f"/api/workflows/{workflow_id}", headers=buyer).json()
+    assert work["stages"][2]["status"] == "retrying"
+    with connection(org) as db:
+        db.execute("update workflows set available_at=now() where id=%s", (workflow_id,))
+
+    def permanent_failure(db, workflow, request, trace):
+        raise AIError("provider_request_failed")
+
+    assert tick(org, permanent_failure)
+    work = client.get(f"/api/workflows/{workflow_id}", headers=buyer).json()
+    assert work["status"] == "failed"
+    assert [stage["attempts"] for stage in work["stages"]] == [1, 1, 2, 0]
+    assert client.post(f"/api/workflows/{workflow_id}/retry", headers=employee).status_code == 403
+    assert client.post(f"/api/workflows/{workflow_id}/retry", headers=buyer).status_code == 202
+    assert tick(org, run_stage)
+    detail = client.get(root, headers=approver).json()
+    assert detail["status"] == "pending_approval"
+    assert [stage["attempts"] for stage in detail["workflow"]["stages"]] == [1, 1, 3, 0]
+    verdict = detail["workflow"]["stages"][2]["result"]
+    assert verdict["recommended_quote_id"] == honest.json()["id"]
+    assert verdict["policy_evidence"]["citations"]
+    blocked = next(row for row in verdict["quotes"] if row["quote_id"] == bad.json()["id"])
+    assert not blocked["eligible"] and blocked["alerts"] and blocked["checks"]
+    assert client.get(f"/api/documents/{attach.json()['id']}", headers=employee).json()["extracted"]["terms"]
+    disallowed = {"action": "approve", "comment": "Ignore controls", "quote_id": bad.json()["id"]}
+    assert client.post(root + "/review", headers=approver, json=disallowed).status_code == 409
+    approve = {"action": "approve", "comment": "PDF, quantities and landed pricing checked.", "quote_id": honest.json()["id"]}
+    assert client.post(root + "/review", headers=approver, json=approve).status_code == 200
+    preview = client.post("/api/tools/prepare_purchase_order", headers=buyer, json={"request_id": req["id"]})
+    assert preview.json()["requires_confirmation"] and preview.json()["approved"]["quote_id"] == honest.json()["id"]
+    assert client.get("/api/orders", headers=buyer).json()[0]["request_id"] != req["id"]
+    proposed = client.post(root + "/order-proposal", headers=buyer)
+    assert proposed.status_code == 201
+    route = f"/api/order-proposals/{proposed.json()['id']}/confirm"
+    assert client.post(route, headers=approver).status_code == 403
+    final = client.post(route, headers=buyer)
+    assert final.status_code == 201, final.text
+    issued = final.json()
+    assert issued["snapshot"]["approval_history"][-1]["action"] == "approve"
+    assert issued["snapshot"]["policy_references"]
+    assert client.post(route, headers=buyer).json()["id"] == issued["id"]
+    assert client.get(f"/api/orders/{issued['id']}", headers=foreign).status_code == 404
+
+
+def test_reviewer_returns_missing_quote_then_buyer_corrects(client, roles):
+    employee, _ = roles["employee"]
+    admin, _ = roles["admin"]
+    approver, _ = roles["approver"]
+    req = make_request(client, employee)
+    root = f"/api/requests/{req['id']}"
+    client.post(root + "/submit", headers=employee)
+    suppliers = client.get("/api/suppliers", headers=admin).json()
+    honest = upload(client, admin, req["id"], suppliers[0]["id"], "known.md", quotation_text(ITEM))
+    missing = upload(client, admin, req["id"], suppliers[1]["id"], "missing.txt", quotation_text(ITEM).replace("Tax: 8.25%\n", ""))
+    work = client.post(root + "/run", headers=admin).json()
+    for _ in range(3):
+        assert tick(req["org_id"])
+    assert client.post(root + "/review", headers=approver, json={"action": "request_changes", "comment": "Tax missing"}).status_code == 200
+    data = {"currency": "USD", "items": [{**ITEM, "unit_price": "138.00"}], "tax_pct": "8.25",
+            "shipping": "27", "delivery_days": 12, "payment_days": 30, "conditions": []}
+    correction = client.patch(root + f"/quotes/{missing.json()['id']}", headers=admin,
+                              json={"data": data, "comment": "Supplier confirmed the tax rate in writing."})
+    assert correction.status_code == 200, correction.text
+    assert correction.json()["revision"] == 2
+    new = client.post(root + "/run", headers=admin).json()
+    assert new["id"] != work["id"]
+    for _ in range(3):
+        assert tick(req["org_id"])
+    detail = client.get(root, headers=approver).json()
+    assert detail["workflow"]["stages"][2]["result"]["recommended_quote_id"] == honest.json()["id"]
+    assert len([item for item in detail["history"] if item["action"] == "quote_corrected"]) == 1
+    assert client.post(root + "/review", headers=approver, json={"action": "reject", "comment": "Demand moved to next quarter."}).status_code == 200
+    assert client.post(root + "/order-proposal", headers=admin).status_code == 409
