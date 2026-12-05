@@ -6,6 +6,7 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from time import perf_counter
+from uuid import uuid4
 
 from fastapi import UploadFile
 from fastapi.testclient import TestClient
@@ -313,21 +314,22 @@ Unopened inventory may be returned within 30 days.""")
         return "The registered draft tool returned an approval-backed preview in demo mode."
 
     def request_specific_policy(self):
-        if not config.LIVE:
-            return "This case requires live AI and is only run in OpenAI mode."
-        passage = "For Quality purchases of rotor guards, a signed rotor inspection certificate is required from the supplier before purchase approval."
+        sku = f"CERT-{uuid4().hex[:6].upper()}"
+        item = {"sku": sku, "name": f"{sku} rotor guard", "quantity": 6}
+        passage = (f"For Quality purchases of the {sku} rotor guard, a signed rotor inspection certificate is "
+                   "required from the supplier before purchase approval.")
         uploaded = self.call("POST", "/knowledge", "admin", status=201,
                              data={"kind": "policy", "title": "Rotor guard certificate"},
                              files={"file": ("rotor-certificate.md", passage.encode())})
         request = self.call("POST", "/requests", "employee", {
-            "title": "Rotor guard replacement for Quality", "department": "Quality", "priority": "high", "budget": "2400",
-            "delivery_date": (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat(), "items": [ITEM],
+            "title": f"{sku} rotor guard replacement", "department": "Quality", "priority": "high", "budget": "2400",
+            "delivery_date": (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat(), "items": [item],
         }, status=201)
         path = f"/requests/{request['id']}"
         self.call("POST", path + "/submit", "employee")
         for supplier in self.suppliers[:2]:
             self.call("POST", path + "/quotes", "buyer", status=201, data={"supplier_id": supplier["id"]},
-                      files={"file": ("quality.txt", quotation_text(ITEM).encode())})
+                      files={"file": ("quality.txt", quotation_text(item).encode())})
         self.call("POST", path + "/run", "buyer", status=202)
         for _ in range(3):
             assert tick(self.org)

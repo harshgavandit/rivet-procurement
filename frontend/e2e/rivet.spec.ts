@@ -110,6 +110,8 @@ test('employee draft to live analysis, human approval, and issued order', async 
   await expect(page.getByRole('combobox', { name: 'Quotation to approve' })).toContainText('Atlas Alloy Works')
   await expect(page.getByRole('combobox', { name: 'Quotation to approve' })).not.toContainText('Cinderline Components')
   await page.getByLabel('Reviewer comment').fill('Verified document evidence, budget, delivery and payment.')
+  const policyCheck = page.getByRole('checkbox', { name: 'I verified that the cited requirements are satisfied' })
+  if (await policyCheck.isVisible()) await policyCheck.check()
   await page.getByRole('button', { name: 'Approve quote' }).click()
   await expect(page.getByRole('status')).toContainText('Review decision recorded')
   await signOut(page)
@@ -176,4 +178,52 @@ test('index and open a synthetic internal guideline', async ({ page }) => {
   await expect(page.getByRole('status')).toContainText('Document indexed', { timeout: 30_000 })
   await page.getByRole('button', { name: title, exact: true }).click()
   await expect(page.getByRole('dialog').getByText(/matching delivered components to the bill of lading/)).toBeVisible()
+})
+
+test('reviewer returns a request and its author edits the draft', async ({ page }) => {
+  const auth = async () => ({
+    Authorization: `Bearer ${await page.evaluate(() => sessionStorage.getItem('rivet.local.session'))}`,
+  })
+  await login(page, 'Employee')
+  let headers = await auth()
+  const created = await page.request.post('/api/requests', { headers, data: {
+    title: `Browser correction ${Date.now()}`, department: 'Production', priority: 'normal', budget: '14800',
+    delivery_date: isoDay(), items: [{ sku: 'RET-QR', name: 'Demo bearing', quantity: 4 }],
+  } })
+  expect(created.status()).toBe(201)
+  const request = await created.json()
+  const path = `/api/requests/${request.id}`
+  expect((await page.request.post(path + '/submit', { headers })).ok()).toBeTruthy()
+  await signOut(page)
+  await login(page, 'Procurement Manager')
+  headers = await auth()
+  const suppliers = await (await page.request.get('/api/suppliers?active=true', { headers })).json()
+  for (const supplier of suppliers.slice(0, 2)) {
+    const response = await page.request.post(path + '/quotes', { headers, multipart: {
+      supplier_id: supplier.id,
+      file: { name: 'review.txt', mimeType: 'text/plain',
+        buffer: Buffer.from('Currency: USD\nRET-QR | Demo bearing | 4 | 175.00\nTax: 8.25%\nShipping: 15.00\nDelivery: 7 days\nPayment: Net 30 days') },
+    } })
+    expect(response.status()).toBe(201)
+  }
+  expect((await page.request.post(path + '/run', { headers })).status()).toBe(202)
+  await signOut(page)
+  await login(page, 'Approver')
+  const url = `/requests/${request.id}`
+  await page.goto(url)
+  await expect(page.getByRole('button', { name: 'Record review decision' })).toBeVisible({ timeout: 90_000 })
+  await page.getByRole('button', { name: 'Record review decision' }).click()
+  await page.getByRole('combobox', { name: 'Decision', exact: true }).selectOption('return_to_draft')
+  await page.getByRole('textbox', { name: 'Reviewer comment' }).fill('Confirm the budget before sending it back.')
+  await page.getByRole('button', { name: 'Save decision', exact: true }).click()
+  await expect(page.getByText('Review decision recorded.', { exact: true })).toBeVisible()
+  await signOut(page)
+  await login(page, 'Employee')
+  await page.goto(url)
+  await page.getByRole('link', { name: 'Edit draft', exact: true }).click()
+  await page.getByLabel('Estimated budget (USD)').fill('14950')
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByText('$14,950.00', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Submit request' }).click()
+  await expect(page.getByText('Request submitted for procurement review.', { exact: true })).toBeVisible()
 })

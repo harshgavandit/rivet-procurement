@@ -7,7 +7,7 @@ flowchart LR
     A["Employee submits request"] --> B["Buyer uploads quotes"]
     B --> C["Rivet reads, compares and checks policy"]
     C --> D{"Approver reviews evidence"}
-    D --> E["Record rejection or ask for changes"]
+    D --> E["Reject or return to buyer or author"]
     D --> F["Approve a quote"]
     F --> G["Buyer confirms purchase order"]
 ```
@@ -61,6 +61,8 @@ flowchart TB
 
 Each run saves the rules it used, the result of each step, and any failed attempts. If the policy step fails, the buyer can retry it while keeping the earlier extraction and comparison. If a reviewer requests changes, the earlier run and comments remain available. The next run can reuse validated quotes and apply the new corrections.
 
+The reviewer can return quotes to the buyer, or return the request to its author as a draft. The author can change items, budget, or delivery date and resubmit. A fresh comparison checks existing quotes against the updated request.
+
 The worker uses PostgreSQL row locks so two workers cannot take the same job. It has three minutes to pick up a claimed job before another worker can recover it. Timeouts and provider rate limits get up to two automatic retries. A buyer can resume a failed job using the latest saved step. PostgreSQL commits quote changes and step results together.
 
 ## Ranking and money
@@ -68,6 +70,8 @@ The worker uses PostgreSQL row locks so two workers cannot take the same job. It
 The source supplier comes from the buyer's authorized supplier selection. The request's SKUs and quantities must match the quote exactly. Availability shows partial line coverage for the reviewer. The minimum comparison count refers to complete validated quotes from active distinct suppliers. The selected quote must also pass the budget, expected delivery, minimum payment, and maximum tax checks. The application re-checks the selected quote's delivery feasibility at approval time.
 
 The subtotal is the sum of quantity multiplied by unit price. Sales tax is rounded once against the subtotal using decimal half-up rounding. Landed cost adds shipping to subtotal and tax. Estimated savings is the non-negative difference between the requested budget and the landed cost.
+
+Quote amounts must match the right label or table column. If a stated grand total differs from the calculated total, the buyer must check and correct the quote. New analyses count delivery time from the day they run.
 
 | Factor | Fraction of configured points |
 | --- | --- |
@@ -85,7 +89,7 @@ Adding one unit keeps same-day and zero-cost offers well-defined. The score uses
 | --- | --- |
 | Wrong organization | The authenticated session assigns the tenant context. Tenant SQL uses declared foreign keys, transaction-local scope, and forced row-level security. Employees see their own request records and associated workflow executions. Platform administrators provision workspaces without reading tenant purchasing data. |
 | Injected instructions in a quote | Files enter the system as data. Clearly instruction-like lines are flagged and excluded from model inputs. Provider calls use structured extraction without tools. Commercial facts must be supported by literal evidence. Review is mandatory and deterministic controls decide eligibility and ranking. |
-| Unfounded policy answer | The provider selects exact passages using request-local source numbers. The server checks every number against the retrieval result and every excerpt against the stored chunk. Links resolve to a tenant-guarded source viewer. The review result presents organizational rule settings and retrieved reading evidence. Policy documents do not silently alter the enforced settings. |
+| Unfounded policy answer | The app checks each quoted passage against the stored organization document. In live mode it also searches for policies specific to the request's department and items. If a cited requirement needs a closer look, the reviewer must verify it before approving. The issued order keeps those notes. Newly uploaded policies require a fresh analysis before an open review can be approved. The configured numeric rules still decide whether a quote is eligible. |
 | Unapproved tool actions | The server checks the user's role and the tool inputs. The assistant can look up a supplier, search policies, or read an approved draft preview. The buyer uses a separate confirmation button to issue an order. |
 | Two confirmations for one request | PostgreSQL allows one order per request. Repeating the same valid confirmation returns the order already issued. |
 | Sensitive diagnostics | The AI log contains the operation, provider, model, timing, token usage, estimated price, and sanitized error code. Uploaded text and prompts are omitted from operational traces. |
@@ -96,5 +100,6 @@ The highlighted instruction warning helps reviewers spot suspicious text. The wo
 
 - The worker and vector store share PostgreSQL. A durable queue in the same transaction avoids a dependency on a separate broker and the need to reconcile committed application records with published messages.
 - Search uses a tenant-filtered exact vector scan and a full-text signal. The seed is small, and exact search makes isolation and ranking easy to verify. Larger tenant collections would benefit from benchmarking partition-aware indexing.
+- The demo and live modes use different search indexes. Startup refreshes existing document entries and keeps the earlier entries available until the replacement succeeds.
 - Documents are stored as extracted page text to support stable citations. Uploads must have usable text. Image-only PDF OCR, multi-currency conversions, external supplier messaging, and ERP integration are outside this synthetic workspace.
 - Demo accounts and PostgreSQL credentials are local assessment defaults. A deployment for real records would use HTTPS, managed secrets, restricted identity provisioning, network monitoring, and a document retention policy.

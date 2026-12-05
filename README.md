@@ -20,7 +20,7 @@ docker compose ps
 
 Open [Rivet locally](http://127.0.0.1:8188). The first startup creates and seeds the database. The bootstrap container finishes after setup. The web, API, worker, and database stay running.
 
-The app works with the built-in demo data when the API key is blank. For live document extraction and semantic search, set `OPENAI_API_KEY` and `OPENAI_MODEL` in your local `.env` before starting Compose. Keep that file local. Use `docker compose down` to stop the app and keep its data.
+The app works with the built-in demo data when the API key is blank. For live document extraction and semantic search, set `OPENAI_API_KEY` and `OPENAI_MODEL` in your local `.env` before starting Compose. Keep that file local. Startup refreshes policy search when you switch between demo and live modes. Use `docker compose down` to stop the app and keep its data.
 
 ## Test logins
 
@@ -40,7 +40,7 @@ Use `buyer@keystone.example` or `buyer@larkspur.example` to explore another orga
 
 1. Sign in as **Procurement Manager** and open **Hydraulic line overhaul** in **Purchase requests**. Three quotes are ready to process.
 2. Select **Run analysis**. Open the flagged quote to see the embedded instruction, then compare its real price, delivery time, and payment terms with the other bids. The recommendation follows the comparison rules. Open a link under **Policy evidence** to check the source.
-3. Sign in as **Approver**, open the same request, and select **Record review decision**. Approve an eligible quote or send it back with a comment.
+3. Sign in as **Approver**, open the same request, and select **Record review decision**. Approve an eligible quote after checking any cited requirements. You can send a quote back to the buyer or return the request to its author for edits.
 4. Sign in as **Procurement Manager**. Select **Prepare purchase order**, then confirm issuance. The order shows the quote revision, prices, review history, and policy references.
 5. Open **Knowledge base** and ask “What is the minimum payment term?” Follow the citation to the source. Open **AI operations** to see model usage, latency, and estimated cost.
 
@@ -71,8 +71,8 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 
 | Check | Result |
 | --- | --- |
-| Python and PostgreSQL tests | 19 passed. They cover tenant access, role permissions, quote validation, prices, approval, duplicate confirmations, and restarting failed work. |
-| Browser tests | 5 passed with demo mode and 5 passed with live OpenAI. They cover the full purchase flow, policy citations, supplier comparison, mobile navigation, and administrator access. |
-| Live AI evaluation | 24 scenarios passed, including the quote that tries to influence the recommendation. Each case records the expected result, what happened, latency, tokens, and estimated cost. |
+| Python and PostgreSQL tests | 27 passed. They cover tenant access, role permissions, quote validation, prices, approval, duplicate confirmations, and recovery. |
+| Browser tests | 6 passed in demo mode and 6 passed with live OpenAI. They cover the full purchase flow, return-to-author edits, policy citations, supplier comparison, mobile navigation, and administrator access. |
+| Live AI evaluation | 25 scenarios passed, including the quote that tries to influence the recommendation and a purchase that needs an item-specific policy check. Each case records the expected result, what happened, latency, tokens, and estimated cost. |
 
 See the [evaluation report](evaluation/RESULTS.md), [test commands](docs/TESTING.md), and [GitHub Actions runs](https://github.com/harshgavandit/rivet-procurement/actions).

@@ -2,6 +2,15 @@
 
 The tests use fictional records. The demo-mode tests need no OpenAI key. The live evaluation uses your configured key and records estimated API costs.
 
+## What to look for
+
+| Area | Verified behavior |
+| --- | --- |
+| Accounts and organizations | The API checks five roles. A user cannot open another organization's requests, supplier records, or policy sources. |
+| Documents and supplier comparisons | PDF, TXT, and Markdown quotes enter the same workflow. The tests cover missing terms, values in the wrong fields, unexpected totals, and instructions embedded in a quote. |
+| Policy and approvals | The reviewer can inspect an exact passage, return a request or quote for changes, and approve one eligible quote. Publishing a policy during an open review requires a fresh analysis. |
+| Orders and recovery | Repeating a valid confirmation returns the same purchase order. A failed workflow resumes from its saved step. Search refresh keeps existing entries if the model is temporarily unavailable. |
+
 ## Browser tests
 
 Start the app with Docker Compose. From the `frontend` directory, run:
