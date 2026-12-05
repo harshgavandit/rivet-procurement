@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS organizations (
   settings jsonb NOT NULL DEFAULT '{"weights":{"cost":45,"delivery":25,"availability":15,"payment":5,"performance":10},"minimum_quotes":2,"minimum_payment_days":15,"maximum_tax_pct":25}',
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS policy_revision bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid REFERENCES organizations, email text UNIQUE NOT NULL,
   name text NOT NULL, password_hash text NOT NULL, active boolean NOT NULL DEFAULT true,

@@ -1,12 +1,13 @@
 import logging
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from .ai import AIError, Trace
 from .db import connection, jsonb
-from .evidence import cited_answer, extract_contract, extract_quote, search_policies
+from .evidence import extract_contract, extract_quote
 from .models import QuoteData, Settings, money, price
+from .policy import request_policy_evidence
 
 STAGES = ("document_extraction", "supplier_comparison", "policy_verification", "human_review")
 LOG = logging.getLogger("rivet.worker")
@@ -173,10 +174,13 @@ def run_stage(db, work, request, trace):
         return compare(request, quotes_for(db, request["id"]), work["settings"])
     matrix = db.execute("select result from stages where workflow_id=%s and position=1 and status='succeeded'",
                         (work["id"],)).fetchone()["result"]
-    result = verify(request, matrix, work["settings"])
-    question = "What are the competitive quote, budget, delivery and payment requirements for purchase approval?"
-    sources = search_policies(db, work["org_id"], question, trace)
-    result["policy_evidence"] = cited_answer(question, sources, trace)
+    checked_on = datetime.now(timezone.utc).date()
+    result = verify(request, matrix, work["settings"], checked_on)
+    result["checked_on"] = checked_on.isoformat()
+    result["policy_revision"] = db.execute(
+        "select policy_revision from organizations where id=%s", (work["org_id"],),
+    ).fetchone()["policy_revision"]
+    result["policy_evidence"], result["policy_notes"] = request_policy_evidence(db, work["org_id"], request, result, trace)
     result["settings"] = work["settings"]
     return result
 

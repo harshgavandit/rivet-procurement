@@ -119,6 +119,7 @@ export function RequestDetail({ user }: { user: User }) {
   const [source, setSource] = useState<{ id: string; page: number } | null>(null)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [action, setAction] = useState('approve')
+  const [selectedQuote, setSelectedQuote] = useState('')
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -131,6 +132,8 @@ export function RequestDetail({ user }: { user: User }) {
   const revisable = row.status === 'submitted' || row.workflow?.status === 'failed'
   const verification = row.workflow?.stages?.[2]?.result as Verification | null | undefined
   const best = verification?.quotes.find((candidate) => candidate.quote_id === verification.recommended_quote_id)
+  const policyNotes = verification?.policy_notes ?? []
+  const selectedNotes = policyNotes.filter((note) => !note.quote_id || note.quote_id === selectedQuote)
   const isReviewed = ['pending_approval', 'approved', 'ordered', 'rejected'].includes(row.status)
   const open = (name: DialogName) => { setError(''); setSuccess(''); setDialog(name) }
   const close = () => { if (!busy) { setDialog(null); setError('') } }
@@ -205,6 +208,15 @@ export function RequestDetail({ user }: { user: User }) {
         {verification && isReviewed && <Panel title="Policy evidence" subtitle="Relevant passages from the organization’s indexed sources">
           <div className="prose panel-padded">{verification.policy_evidence.answer}</div>
           <div className="panel-padded bottom"><CitationLinks citations={verification.policy_evidence.citations} onOpen={displaySource} /></div>
+          {policyNotes.length > 0 && <div className="panel-padded bottom stack">
+            <h3>Checks for the reviewer</h3>
+            {policyNotes.map((note, index) => <div className="inset" key={index}>
+              <strong>{note.reason === 'possible_conflict' ? 'Possible policy conflict' : 'Check for supporting evidence'}</strong>
+              {note.quote_id && <small> · {verification.quotes.find((item) => item.quote_id === note.quote_id)?.supplier}</small>}
+              <p>{note.citation.excerpt}</p>
+              <CitationLinks citations={[note.citation]} onOpen={displaySource} />
+            </div>)}
+          </div>}
         </Panel>}
       </div>
       <div className="stack">
@@ -224,7 +236,11 @@ export function RequestDetail({ user }: { user: User }) {
             <div><b>{entry.author_name}</b><small>{dateLabel(entry.created_at)}</small></div><Badge status={entry.action} /><p>{entry.comment}</p>
           </article>)}</div> : <Empty label="No review activity" />}
           {row.status === 'pending_approval' && reviewer(user.role) && <div className="panel-padded bottom">
-            <button className="button primary full" onClick={() => { setAction(row.owner_id === user.id ? 'comment' : best ? 'approve' : 'request_changes'); open('decision') }}>
+            <button className="button primary full" onClick={() => {
+              setAction(row.owner_id === user.id ? 'comment' : best ? 'approve' : 'request_changes')
+              setSelectedQuote(best?.quote_id ?? '')
+              open('decision')
+            }}>
               <ClipboardCheck size={17} /> Record review decision</button>
           </div>}
         </Panel>
@@ -251,18 +267,27 @@ export function RequestDetail({ user }: { user: User }) {
     {dialog === 'decision' && <Modal title="Record review decision" onClose={close}><ErrorNotice message={error} />
       <form className="stack" onSubmit={submit((form) => run(() => send(`${path}/review`, {
         action, comment: form.get('comment'), quote_id: action === 'approve' ? form.get('quote_id') : null,
+        policy_checked: form.get('policy_checked') === 'on',
       }), 'Review decision recorded.'))}>
         <Field label="Decision"><select value={action} onChange={(event) => setAction(event.target.value)}>
           {row.owner_id !== user.id && <>
-            <option value="approve" disabled={!best}>Approve selected quote</option><option value="request_changes">Request quote changes</option>
+            <option value="approve" disabled={!best}>Approve selected quote</option>
+            <option value="request_changes">Request quote changes</option>
             <option value="return_to_draft">Return request to author</option>
             <option value="reject">Reject request</option>
           </>}<option value="comment">Comment only</option>
         </select></Field>
-        {action === 'approve' && <Field label="Quotation to approve"><select name="quote_id" defaultValue={best?.quote_id} required>
+        {action === 'approve' && <Field label="Quotation to approve"><select name="quote_id" value={selectedQuote}
+          onChange={(event) => setSelectedQuote(event.target.value)} required>
           {verification?.quotes.filter((item) => item.eligible).map((item) => <option key={item.quote_id} value={item.quote_id}>
             {item.supplier} · {currency(item.pricing?.total ?? 0, true)}</option>)}
         </select></Field>}
+        {action === 'approve' && selectedNotes.length > 0 && <div className="stack" key={selectedQuote}>
+          <div className="inset"><strong>Policy notes for this quote</strong>
+            {selectedNotes.map((note, index) => <p key={index}>{note.citation.excerpt} · {note.citation.title}</p>)}
+          </div>
+          <Field label="I verified that the cited requirements are satisfied"><input name="policy_checked" type="checkbox" required /></Field>
+        </div>}
         <Field label="Reviewer comment"><textarea name="comment" rows={4} required maxLength={2000} /></Field>
         <FormActions busy={busy} onCancel={close} label={action === 'approve' ? 'Approve quote' : 'Save decision'} />
       </form>

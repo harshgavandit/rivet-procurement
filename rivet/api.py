@@ -482,6 +482,8 @@ def upload_knowledge(user: User, file: UploadFile = File(...),
         with connection(user["org_id"]) as db:
             document = store_document(db, user, name, pages, kind, title=title.strip() or name)
             count = index_document(db, user["org_id"], document["id"], pages, trace)
+            if kind != "historical_contract":
+                db.execute("update organizations set policy_revision=policy_revision+1 where id=%s", (user["org_id"],))
             return {**document, "chunks": count}
     finally:
         save_trace(user, trace)

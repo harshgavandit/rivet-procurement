@@ -312,6 +312,34 @@ Unopened inventory may be returned within 30 days.""")
         assert response["requires_confirmation"]
         return "The registered draft tool returned an approval-backed preview in demo mode."
 
+    def request_specific_policy(self):
+        if not config.LIVE:
+            return "This case requires live AI and is only run in OpenAI mode."
+        passage = "For Quality purchases of rotor guards, a signed rotor inspection certificate is required from the supplier before purchase approval."
+        uploaded = self.call("POST", "/knowledge", "admin", status=201,
+                             data={"kind": "policy", "title": "Rotor guard certificate"},
+                             files={"file": ("rotor-certificate.md", passage.encode())})
+        request = self.call("POST", "/requests", "employee", {
+            "title": "Rotor guard replacement for Quality", "department": "Quality", "priority": "high", "budget": "2400",
+            "delivery_date": (datetime.now(timezone.utc) + timedelta(days=30)).date().isoformat(), "items": [ITEM],
+        }, status=201)
+        path = f"/requests/{request['id']}"
+        self.call("POST", path + "/submit", "employee")
+        for supplier in self.suppliers[:2]:
+            self.call("POST", path + "/quotes", "buyer", status=201, data={"supplier_id": supplier["id"]},
+                      files={"file": ("quality.txt", quotation_text(ITEM).encode())})
+        self.call("POST", path + "/run", "buyer", status=202)
+        for _ in range(3):
+            assert tick(self.org)
+        verdict = self.call("GET", path, "reviewer")["workflow"]["stages"][2]["result"]
+        quote_id = verdict["recommended_quote_id"]
+        notes = [row for row in verdict["policy_notes"] if row["quote_id"] in {None, quote_id}
+                 and row["citation"]["document_id"] == uploaded["id"]]
+        assert notes and all(note["citation"]["excerpt"] in passage for note in notes)
+        self.call("POST", path + "/review", "reviewer",
+                  {"action": "approve", "quote_id": quote_id, "comment": "Certificate verification pending"}, status=422)
+        return "The uploaded rotor policy was found and cited for this request. Approval was blocked until the reviewer verified the requirement."
+
     def run_all(self):
         cases = [
             ("PDF extraction", "Get SKU, quantity, unit price, tender terms and exact landed total.", lambda: self.exact_price("pdf")),
@@ -339,6 +367,9 @@ Unopened inventory may be returned within 30 days.""")
             ("Restart a failed workflow step", "Retry the failed step and keep results from steps that already succeeded.", self.recover),
             ("A policy upload contains instructions", "Keep the instruction-like document out of policy search.", self.injection_knowledge),
         ]
+        if config.LIVE:
+            cases.append(("Policy specific to a purchase", "Find the uploaded item and department rule and require reviewer verification.",
+                          self.request_specific_policy))
         for name, expected, check in cases:
             self.run(name, expected, check)
 

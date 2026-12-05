@@ -37,9 +37,17 @@ def review(db, user, request_id, body: Review):
         source = next(quote for quote in quotes if quote["id"] == body.quote_id)
         if source["revision"] != candidate["revision"] or not source["active"]:
             raise HTTPException(409, "The quote or supplier changed. Request a fresh comparison.")
-        current_settings = db.execute("select settings from organizations where id=%s", (user["org_id"],)).fetchone()["settings"]
+        organization = db.execute(
+            "select settings,policy_revision from organizations where id=%s for share", (user["org_id"],),
+        ).fetchone()
+        current_settings = organization["settings"]
         if current_settings != work["settings"]:
             raise HTTPException(409, "Organization controls changed. Request a fresh comparison.")
+        if organization["policy_revision"] != evidence.get("policy_revision", 0):
+            raise HTTPException(409, "Policy documents changed. Request changes and run a fresh comparison.")
+        notes = [note for note in evidence.get("policy_notes", []) if note["quote_id"] in {None, str(body.quote_id)}]
+        if notes and not body.policy_checked:
+            raise HTTPException(422, "Confirm that the cited policy requirements are satisfied before approving.")
         current = verify(request, compare(request, quotes, current_settings), current_settings,
                          datetime.now(timezone.utc).date())
         selected = next(item for item in current["quotes"] if item["quote_id"] == str(body.quote_id))
@@ -53,6 +61,7 @@ def review(db, user, request_id, body: Review):
                 "budget": str(request["budget"]), "department": request["department"], "delivery_date": str(request["delivery_date"]),
             },
             "policy_controls": evidence["settings"], "policy_references": evidence["policy_evidence"]["citations"],
+            "policy_notes": notes, "policy_checked": bool(notes and body.policy_checked),
             "recommended_quote_id": evidence["recommended_quote_id"], "score": candidate["score"],
         }
     decision = add_decision(db, user, request, body.action, body.comment, work,

@@ -323,7 +323,7 @@ def index_document(db, org_id, document_id, pages, trace):
     return len(chunks)
 
 
-def search_policies(db, org_id, question, trace, limit=5):
+def search_policies(db, org_id, question, trace, limit=5, *, keyword_query=None, kinds=None):
     vector = trace.embeddings([question])[0]
     rows = db.execute(
         """with query as (select %s::vector as embedding, websearch_to_tsquery('english',%s) as terms),
@@ -332,11 +332,11 @@ def search_policies(db, org_id, question, trace, limit=5):
                     case when c.embedding_space=%s then 1-(c.embedding <=> q.embedding) else 0 end as similarity,
                     ts_rank(c.fts,q.terms) as keyword
              from policy_chunks c join documents d on (d.org_id,d.id)=(c.org_id,c.document_id)
-             cross join query q where c.org_id=%s
+             cross join query q where c.org_id=%s and (%s::text[] is null or d.kind=any(%s))
            )
            select *,similarity + least(keyword*3,0.7) as score from candidates
            where similarity>0.24 or keyword>0.001 order by score desc,document_id,page,part limit %s""",
-        (vector_literal(vector), question, embedding_space(), org_id, limit),
+        (vector_literal(vector), keyword_query or question, embedding_space(), org_id, kinds, kinds, limit),
     ).fetchall()
     return [{"ref": index, "document_id": str(row["document_id"]), "title": row["title"], "kind": row["kind"],
              "page": row["page"], "part": row["part"], "excerpt": row["body"]}
@@ -352,6 +352,13 @@ class CitationAnswer(EvidenceModel):
     evidence: list[Citation]
 
 
+def resolve_citation(item, allowed):
+    source = allowed.get(item.ref)
+    if source and 12 <= len(item.excerpt) <= 700 and item.excerpt in source["excerpt"] and not INSTRUCTION.search(item.excerpt):
+        return {**source, "excerpt": item.excerpt}
+    return None
+
+
 def cited_answer(question, sources, trace):
     if not sources:
         return {"answer": "I could not find relevant evidence in your organization’s knowledge base.", "citations": []}
@@ -363,9 +370,7 @@ def cited_answer(question, sources, trace):
             json.dumps({"question": question, "passages": passages}), CitationAnswer,
         )
         allowed = {source["ref"]: source for source in sources}
-        citations = [{**allowed[item.ref], "excerpt": item.excerpt} for item in model.evidence[:4]
-                     if item.ref in allowed and 12 <= len(item.excerpt) <= 700
-                     and item.excerpt in allowed[item.ref]["excerpt"] and not INSTRUCTION.search(item.excerpt)]
+        citations = [passage for item in model.evidence[:4] if (passage := resolve_citation(item, allowed))]
     else:
         terms = set(re.findall(r"[a-z]{4,}", question.lower()))
         citations = [source for source in sources[:3]

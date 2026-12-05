@@ -13,6 +13,7 @@ export type Supplier = {
 export type Quote = { id: string; supplier_id: string; supplier: string; document_id: string; filename: string; status: string; data: QuoteData | null; alerts: string[]; revision: number }
 export type Citation = { ref: number; document_id: string; title: string; page: number; part: number; excerpt: string }
 export type Answer = { answer: string; citations: Citation[] }
+export type PolicyNote = { reason: 'missing_evidence' | 'possible_conflict'; quote_id: string | null; citation: Citation }
 export type Pricing = { subtotal: string; shipping: string; tax: string; total: string }
 export type Candidate = {
   quote_id: string; supplier: string; score: number | null; pricing: Pricing | null; revision: number
@@ -22,6 +23,7 @@ export type Candidate = {
 export type Verification = {
   quotes: Candidate[]; recommended_quote_id: string | null; estimated_savings: string | null
   policy_evidence: Answer; settings: Settings; verified_quote_count: number; minimum_quotes: number
+  policy_notes?: PolicyNote[]; checked_on?: string
 }
 export type Stage = {
   position: number; name: string; status: string; attempts: number; error: string | null
@@ -50,6 +52,7 @@ export type Order = {
 export type Snapshot = {
   supplier: string; quote: QuoteData; quote_revision: number; pricing: Pricing; document: string; document_id: string
   policy_references: Citation[]; approval_history?: History[]; issued_by?: string
+  policy_notes?: PolicyNote[]; policy_checked?: boolean
   request: { id: string; title: string; number: number; department: string; delivery_date: string }
 }
 export type TraceRow = {

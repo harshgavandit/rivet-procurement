@@ -233,6 +233,11 @@ export function OrderDetail({ user }: { user: User }) {
       </article>)}</div></Panel>
       <Panel title="Applicable policy references"><div className="panel-padded bottom"><CitationLinks citations={snap.policy_references}
         onOpen={(id, page) => setSource({ id, page })} />{!snap.policy_references.length && <p>No passages were linked at approval.</p>}</div></Panel>
+      {!!snap.policy_notes?.length && <Panel title="Policy notes checked at approval"><div className="panel-padded bottom stack">
+        {snap.policy_notes.map(({ citation }, index) => <div className="inset" key={index}>
+          <p>{citation.excerpt}</p><CitationLinks citations={[citation]} onOpen={(id, page) => setSource({ id, page })} />
+        </div>)}
+      </div></Panel>}
     </div><div className="stack">
       <Panel title="Order totals"><div className="cost-lines">
         {(['subtotal', 'tax', 'shipping', 'total'] as const).map((key) => <div key={key}><span>{titleCase(key)}</span><b>{currency(snap.pricing[key], true)}</b></div>)}

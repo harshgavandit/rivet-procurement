@@ -310,3 +310,71 @@ def test_reviewer_returns_request_to_author_for_revision(client, roles):
     assert detail["workflow"]["stages"][2]["result"]["recommended_quote_id"] is None
     assert any(entry["action"] == "return_to_draft" for entry in detail["history"])
     assert client.get(f"/api/workflows/{original['id']}", headers=buyer).json()["status"] == "superseded"
+
+
+def test_changed_policy_needs_new_analysis_and_notes_need_confirmation(client, roles, monkeypatch):
+    from rivet import workflow
+
+    employee, _ = roles["employee"]
+    admin, _ = roles["admin"]
+    reviewer, _ = roles["approver"]
+    request = make_request(client, employee)
+    path = f"/api/requests/{request['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    suppliers = client.get("/api/suppliers", headers=admin).json()
+    for supplier in suppliers[:2]:
+        assert upload(client, admin, request["id"], supplier["id"], "control.txt", quotation_text(ITEM)).status_code == 201
+    assert client.post(path + "/run", headers=admin).status_code == 202
+    for _ in range(3):
+        assert tick(request["org_id"])
+    candidate = client.get(path, headers=reviewer).json()["workflow"]["stages"][2]["result"]["recommended_quote_id"]
+    document = client.post("/api/knowledge", headers=admin, data={"kind": "policy", "title": "QA shield rule"},
+                           files={"file": ("shield.md", b"Quality must verify a signed shield certificate before approval.")})
+    assert document.status_code == 201
+    approval = {"action": "approve", "comment": "Certificate was checked.", "quote_id": candidate}
+    assert client.post(path + "/review", headers=reviewer, json=approval).status_code == 409
+    assert client.post(path + "/review", headers=reviewer, json={
+        "action": "request_changes", "comment": "Check the new policy.",
+    }).status_code == 200
+
+    original_policy = workflow.request_policy_evidence
+
+    def evaluate_with_note(db, org_id, request, result, trace):
+        general, _ = original_policy(db, org_id, request, result, trace)
+        return general, [{"reason": "missing_evidence", "quote_id": candidate, "citation": {
+            "document_id": document.json()["id"], "title": "QA shield rule", "page": 1, "part": 1,
+            "ref": 1, "excerpt": "Quality must verify a signed shield certificate before approval.",
+        }}]
+
+    monkeypatch.setattr(workflow, "request_policy_evidence", evaluate_with_note)
+    assert client.post(path + "/run", headers=admin).status_code == 202
+    for _ in range(3):
+        assert tick(request["org_id"])
+    assert client.post(path + "/review", headers=reviewer, json=approval).status_code == 422
+    assert client.post(path + "/review", headers=reviewer, json={**approval, "policy_checked": True}).status_code == 200
+    proposal = client.post(path + "/order-proposal", headers=admin).json()
+    order = client.post(f"/api/order-proposals/{proposal['id']}/confirm", headers=admin).json()
+    assert order["snapshot"]["policy_checked"]
+    assert order["snapshot"]["policy_notes"][0]["citation"]["document_id"] == document.json()["id"]
+
+
+def test_new_analysis_compares_delivery_from_today(client, roles):
+    employee, _ = roles["employee"]
+    buyer, _ = roles["buyer"]
+    row = make_request(client, employee)
+    path = f"/api/requests/{row['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    with connection(row["org_id"]) as db:
+        db.execute(
+            "update requests set submitted_at=now()-interval '20 days',delivery_date=current_date+1 where id=%s",
+            (row["id"],),
+        )
+    suppliers = client.get("/api/suppliers", headers=buyer).json()
+    for supplier in suppliers[:2]:
+        assert upload(client, buyer, row["id"], supplier["id"], "late.txt", quotation_text(ITEM)).status_code == 201
+    assert client.post(path + "/run", headers=buyer).status_code == 202
+    for _ in range(3):
+        assert tick(row["org_id"])
+    verdict = client.get(path, headers=buyer).json()["workflow"]["stages"][2]["result"]
+    assert verdict["recommended_quote_id"] is None
+    assert all(any("misses the requested delivery" in check for check in quote["checks"]) for quote in verdict["quotes"])
