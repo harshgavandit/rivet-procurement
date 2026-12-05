@@ -7,11 +7,14 @@ CREATE TABLE IF NOT EXISTS organizations (
 );
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS policy_revision bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS users (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid REFERENCES organizations, email text UNIQUE NOT NULL,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid REFERENCES organizations, email text NOT NULL,
   name text NOT NULL, password_hash text NOT NULL, active boolean NOT NULL DEFAULT true,
   role text NOT NULL CHECK(role IN ('super_admin','org_admin','manager','employee','approver')),
   CHECK((org_id IS NULL) = (role = 'super_admin'))
 );
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key;
+CREATE UNIQUE INDEX IF NOT EXISTS users_organization_email ON users(org_id,lower(email)) WHERE org_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS users_platform_email ON users(lower(email)) WHERE org_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS users_tenant_identity ON users(org_id,id);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, expires_at timestamptz NOT NULL
@@ -61,6 +64,7 @@ CREATE TABLE IF NOT EXISTS quotes (
   FOREIGN KEY(org_id,request_id) REFERENCES requests, FOREIGN KEY(org_id,supplier_id) REFERENCES suppliers,
   FOREIGN KEY(org_id,document_id) REFERENCES documents
 );
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS evidence_version integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS workflows (
   id uuid DEFAULT gen_random_uuid(), org_id uuid NOT NULL, request_id uuid NOT NULL, created_by uuid NOT NULL REFERENCES users,
   status text NOT NULL CHECK(status IN ('queued','waiting_review','failed','completed','rejected','superseded')),
@@ -94,10 +98,17 @@ CREATE TABLE IF NOT EXISTS orders (
   id uuid DEFAULT gen_random_uuid(), org_id uuid NOT NULL, request_id uuid NOT NULL, quote_id uuid NOT NULL,
   number bigint NOT NULL, status text NOT NULL CHECK(status IN ('issued','acknowledged','received','cancelled')),
   total numeric(14,2) NOT NULL, savings numeric(14,2) NOT NULL, snapshot jsonb NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(org_id,id), UNIQUE(org_id,request_id),
+  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(org_id,id),
   FOREIGN KEY(org_id,request_id) REFERENCES requests, FOREIGN KEY(org_id,quote_id) REFERENCES quotes
 );
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_org_id_request_id_key;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_one_non_cancelled ON orders(org_id,request_id) WHERE status<>'cancelled';
 CREATE UNIQUE INDEX IF NOT EXISTS orders_tenant_number ON orders(org_id,number);
+CREATE INDEX IF NOT EXISTS orders_request_history ON orders(org_id,request_id,number DESC);
+UPDATE requests r SET status='draft',submitted_at=NULL,updated_at=now()
+  WHERE r.status='ordered'
+    AND EXISTS(SELECT 1 FROM orders o WHERE (o.org_id,o.request_id)=(r.org_id,r.id) AND o.status='cancelled')
+    AND NOT EXISTS(SELECT 1 FROM orders o WHERE (o.org_id,o.request_id)=(r.org_id,r.id) AND o.status<>'cancelled');
 CREATE TABLE IF NOT EXISTS tool_proposals (
   id uuid DEFAULT gen_random_uuid(), org_id uuid NOT NULL, request_id uuid NOT NULL, approval_id uuid NOT NULL,
   actor_id uuid NOT NULL REFERENCES users, order_id uuid, created_at timestamptz NOT NULL DEFAULT now(),

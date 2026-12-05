@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from .ai import AIError, Trace
 from .db import connection, jsonb, set_scope
-from .evidence import index_document, store_document
+from .evidence import QUOTE_EVIDENCE_VERSION, index_document, store_document
 from .knowledge_maintenance import refresh_policy_index
 from .models import QuoteData, money, price
 from .security import password_hash
@@ -100,11 +100,12 @@ def seeded_quotes(db, user, request, suppliers, item, *, validated, anchor=False
             "delivery_days": days, "payment_days": term, "conditions": ["Returns accepted within 30 days for unopened inventory."],
         })
         row = db.execute(
-            """insert into quotes(org_id,request_id,supplier_id,document_id,data,status,alerts)
-               values(%s,%s,%s,%s,%s,%s,%s) returning id""",
+            """insert into quotes(org_id,request_id,supplier_id,document_id,data,status,alerts,evidence_version)
+               values(%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
             (user["org_id"], request["id"], supplier["id"], doc["id"],
              jsonb(data.model_dump(mode="json")) if validated else None, "validated" if validated else "pending",
-             jsonb(["Instruction-like text removed from model input."] if bad and validated else [])),
+             jsonb(["Instruction-like text removed from model input."] if bad and validated else []),
+             QUOTE_EVIDENCE_VERSION if validated else 0),
         ).fetchone()
         ids.append(row["id"])
     return ids
@@ -212,6 +213,7 @@ def seed_org(db, slug, name, group_index, hashed):
         pricing = price(QuoteData.model_validate(winner["data"]))
         snapshot = {
             "quote_id": str(winner["id"]), "quote_revision": winner["revision"], "quote": winner["data"],
+            "quote_evidence_version": QUOTE_EVIDENCE_VERSION,
             "supplier_id": str(winner["supplier_id"]), "supplier": winner["supplier"], "document": winner["filename"],
             "document_id": str(winner["document_id"]), "pricing": pricing, "policy_controls": work["settings"],
             "policy_references": policy_sources[:2], "recommended_quote_id": str(winner["id"]),
@@ -221,6 +223,7 @@ def seed_org(db, slug, name, group_index, hashed):
         comment = "Verified specifications, landed pricing and policy controls."
         history_entry(db, org["id"], request["id"], work["id"], reviewer, "approve", comment, winner["id"], snapshot)
         if status == "ordered":
+            order_status = ["received", "acknowledged", "issued", "cancelled"][ordered_index % 4]
             snapshot["approval_history"] = [{"author_name": reviewer["name"], "action": "approve",
                                              "comment": comment, "created_at": main_day.isoformat()}]
             snapshot["issued_by"] = buyer["name"]
@@ -228,9 +231,11 @@ def seed_org(db, slug, name, group_index, hashed):
             db.execute(
                 """insert into orders(org_id,request_id,quote_id,status,total,savings,snapshot,created_at)
                    values(%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (org["id"], request["id"], winner["id"], ["received", "acknowledged", "issued", "cancelled"][ordered_index % 4],
+                (org["id"], request["id"], winner["id"], order_status,
                  total, Decimal(budget) - total, jsonb(snapshot), main_day),
             )
+            if order_status == "cancelled":
+                db.execute("update requests set status='draft',submitted_at=null where id=%s", (request["id"],))
 
 
 def seed():
@@ -243,7 +248,7 @@ def seed():
     with connection() as db:
         db.execute(
             """insert into users(email,name,password_hash,role) values(%s,%s,%s,'super_admin')
-               on conflict(email) do nothing""", ("platform@rivet.example", "Piper Reid", hashed),
+               on conflict do nothing""", ("platform@rivet.example", "Piper Reid", hashed),
         )
     return refresh_policy_index()
 

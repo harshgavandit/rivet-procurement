@@ -22,13 +22,13 @@ const links = [
   { to: '/settings', label: 'Organization settings', icon: Settings2 },
 ]
 const demoUsers = [
-  { label: 'Procurement Manager', email: 'buyer@meridian.example' },
-  { label: 'Employee', email: 'employee@meridian.example' },
-  { label: 'Approver', email: 'reviewer@meridian.example' },
-  { label: 'Organization Admin', email: 'admin@meridian.example' },
-  { label: 'Super Admin', email: 'platform@rivet.example' },
-  { label: 'Keystone Manager', email: 'buyer@keystone.example' },
-  { label: 'Larkspur Manager', email: 'buyer@larkspur.example' },
+  { label: 'Procurement Manager', email: 'buyer@meridian.example', organization: 'meridian' },
+  { label: 'Employee', email: 'employee@meridian.example', organization: 'meridian' },
+  { label: 'Approver', email: 'reviewer@meridian.example', organization: 'meridian' },
+  { label: 'Organization Admin', email: 'admin@meridian.example', organization: 'meridian' },
+  { label: 'Super Admin', email: 'platform@rivet.example', organization: '' },
+  { label: 'Keystone Manager', email: 'buyer@keystone.example', organization: 'keystone' },
+  { label: 'Larkspur Manager', email: 'buyer@larkspur.example', organization: 'larkspur' },
 ]
 
 function Brand() {
@@ -37,6 +37,7 @@ function Brand() {
 
 function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
   const [email, setEmail] = useState('')
+  const [organization, setOrganization] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -47,7 +48,9 @@ function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
     setBusy(true)
     setError('')
     try {
-      const response = await send<{ token: string }>('/auth/login', { email, password })
+      const response = await send<{ token: string }>('/auth/login', {
+        organization: organization.trim().toLowerCase() || null, email, password,
+      })
       session.set(response.token)
       onSignedIn(await api<User>('/me'))
       navigate('/', { replace: true })
@@ -65,6 +68,8 @@ function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
   </div><main className="login-main"><div className="login-form">
     <h1>Sign in to Rivet</h1><p>Open your procurement workspace.</p><ErrorNotice message={error} />
     <form className="stack" onSubmit={signIn}>
+      <Field label="Organization slug"><input value={organization} onChange={(event) => setOrganization(event.target.value)}
+        autoCapitalize="none" maxLength={40} placeholder="Leave blank for platform administration" /></Field>
       <Field label="Email"><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" required /></Field>
       <Field label="Password"><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></Field>
       <button type="submit" className="button primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<ArrowRight size={17} /></button>
@@ -73,7 +78,7 @@ function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
       <button className="plain-button" type="button" onClick={() => setShowDemo(!showDemo)} aria-expanded={showDemo}><CircleHelp size={16} /> Synthetic demo accounts <ChevronRight size={15} /></button>
       {showDemo && <><p>Choose an account to fill in the demo credentials.</p><div className="demo-choices">
         {demoUsers.map((demo) => <button key={demo.email} type="button" className={`demo-choice ${demo.email === email ? 'chosen' : ''}`}
-          onClick={() => { setEmail(demo.email); setPassword('Rivet-demo-2026!'); setError('') }}>{demo.label}</button>)}
+          onClick={() => { setEmail(demo.email); setOrganization(demo.organization); setPassword('Rivet-demo-2026!'); setError('') }}>{demo.label}</button>)}
       </div></>}
     </div>
   </div></main></div>

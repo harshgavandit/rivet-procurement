@@ -12,6 +12,7 @@ Money = Annotated[Decimal, Field(ge=0, le=100_000_000, max_digits=11, decimal_pl
 Days = Annotated[int, Field(strict=True, ge=0, le=365)]
 Role = Literal["super_admin", "org_admin", "manager", "employee", "approver"]
 TenantRole = Literal["org_admin", "manager", "employee", "approver"]
+OrganizationSlug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")]
 
 
 class Payload(BaseModel):
@@ -21,6 +22,7 @@ class Payload(BaseModel):
 class Login(Payload):
     email: Short
     password: Annotated[str, Field(min_length=1, max_length=150)]
+    organization: OrganizationSlug | None = None
 
 
 class RequestItem(Payload):
@@ -124,7 +126,7 @@ class MemberInput(Payload):
 
 class OrganizationInput(Payload):
     name: Short
-    slug: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")]
+    slug: OrganizationSlug
     admin: MemberInput
 
 

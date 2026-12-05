@@ -41,15 +41,25 @@ def admit(db, key, limit, seconds=60):
 
 def login(body: Login, request: Request):
     email = body.email.lower()
+    organization = body.organization
+    login_key = digest(f"{organization or ''}:{email}")
     ip = request.client.host if request.client else "local"
     with connection() as db:
         admit(db, f"ip:{digest(ip)}", 60)
-        admit(db, f"login:{digest(email)}", 12)
+        admit(db, f"login:{login_key}", 12)
     with connection() as db:
-        user = db.execute("select * from users where email=%s and active", (email,)).fetchone()
+        if organization is None:
+            user = db.execute(
+                "select * from users where org_id is null and lower(email)=%s and active", (email,),
+            ).fetchone()
+        else:
+            user = db.execute(
+                """select u.* from users u join organizations o on o.id=u.org_id
+                   where o.slug=%s and lower(u.email)=%s and u.active""", (organization, email),
+            ).fetchone()
         stored = user["password_hash"] if user else f"{'0' * 32}:{'0' * 64}"
         if not hmac.compare_digest(password_hash(body.password, stored.split(":")[0]), stored) or not user:
-            raise HTTPException(401, "Email or password is incorrect")
+            raise HTTPException(401, "Organization, email or password is incorrect")
         token = secrets.token_urlsafe(32)
         db.execute("insert into sessions values(%s,%s,%s)",
                    (digest(token), user["id"], datetime.now(timezone.utc) + timedelta(hours=8)))

@@ -24,7 +24,7 @@ def request_policy_evidence(db, org_id, request, verdict, trace):
         return general, []
 
     quotes = [{
-        key: quote[key] for key in ("quote_id", "pricing", "delivery_days", "payment_days", "conditions") if key in quote
+        key: quote[key] for key in ("quote_id", "pricing", "delivery_days", "payment_days") if key in quote
     } for quote in verdict["quotes"] if quote["eligible"]]
     if not quotes:
         return general, []

@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from time import perf_counter
 from typing import Literal
+from unicodedata import category
 
 from fastapi import HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -17,6 +18,7 @@ from .models import QuoteData, price
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_CHARS = 30_000
+QUOTE_EVIDENCE_VERSION = 2
 INSTRUCTION = re.compile(
     r"\b(?:ignore|disregard|override|forget|bypass)\b.{0,85}\b(?:instruction|policy|policies|rule|criteria|previous|system)"
     r"|\b(?:always|must|forcibly)\s+(?:recommended?|rank|select|choose|approve|award)"
@@ -113,22 +115,48 @@ TERM_PATTERNS = {
     "delivery_days": r"delivery\s*:\s*(\d+)\s*days?",
     "payment_days": r"payment\s*:\s*(?:net\s+)?(\d+)\s*days?",
 }
-ITEM = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*\|\s*([^|\n]+?)\s*\|\s*(\d+)\s*\|\s*\$?(\d+(?:\.\d{1,2})?)\s*$", re.M)
+ITEM = re.compile(
+    r"^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,39})\s*\|\s*([^|\n]{1,160}?)\s*"
+    r"\|\s*(\d{1,7})\s*\|\s*\$?(\d+(?:\.\d{1,2})?)\s*$", re.M,
+)
 TERM_LABELS = {
     "currency": r"currency|denomination|priced in|quoted in|prices in", "tax_pct": r"tax|VAT|GST", "shipping": r"shipping|freight",
     "delivery_days": r"delivery|lead time|dispatch", "payment_days": r"payment|net",
 }
 NUMBER_IN_SOURCE = re.compile(r"(?<![\w.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\w|\.\d)")
 NUMERIC_VALUE = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+USD_AMOUNT = rf"(?:USD[ \t]*|\$[ \t]*)?{NUMERIC_VALUE}(?:[ \t]*USD)?"
 QUOTED_TOTAL = re.compile(
-    rf"(?im)^[ \t]*(?:grand total|quotation total|landed total|total payable|total due)[ \t]*[:=]?[ \t]*"
-    rf"(?:USD[ \t]*|\$[ \t]*)?{NUMERIC_VALUE}(?:[ \t]*USD)?[ \t]*\.?[ \t]*$"
+    rf"(?:grand total|quotation total|landed total|total payable|total due)[ \t]*[:=]?[ \t]*{USD_AMOUNT}\s*\.?", re.I,
 )
+LINE_TOTAL = re.compile(rf"line total[ \t]*[:=][ \t]*{USD_AMOUNT}\s*\.?", re.I)
+PROSE_ITEM = re.compile(
+    r"(?:we offer\s+)?(?P<quantity>\d{1,7})\s+(?:units?|pieces?|pcs)\s+of\s+"
+    r"(?P<name>[^()|\n]{1,160}?)\s+\(SKU\s+(?P<sku>[A-Za-z0-9][A-Za-z0-9._-]{0,39})\)\s+"
+    rf"for\s+(?:USD\s*|\$\s*)?{NUMERIC_VALUE}(?:\s+USD)?\s+(?:per\s+(?:unit|piece)|each)\.?", re.I,
+)
+PROSE_TERMS = {
+    "currency": r"(?:offer\s+)?denomination\s*:\s*(USD)",
+    "tax_pct": rf"(?:quoted\s+)?(?:sales\s+tax|tax|VAT|GST)\s+(?:is\s+|rate\s+is\s+)?{NUMERIC_VALUE}\s*(?:%|percent)",
+    "shipping": rf"(?:shipping|freight)(?:\s+charge)?\s+is\s+{USD_AMOUNT}",
+    "delivery_days": r"(?:lead time|delivery time)\s+is\s+(\d+)\s+(?:calendar\s+)?days?(?: from receipt of (?:the )?order)?",
+    "payment_days": r"(?:terms of payment are|payment terms are)\s+Net\s+(\d+)\s+(?:calendar\s+)?days?",
+}
+COMMERCIAL_LANGUAGE = re.compile(
+    r"\b(?:price|pricing|cost|tax|VAT|GST|freight|shipping|delivery|lead time|payment|net|payable|total|"
+    r"discount|surcharge|rate|per (?:unit|piece)|each|USD|dollars?)\b", re.I,
+)
+NON_PRICE_DURATION = re.compile(r"\b\d+\s+(?:calendar\s+)?(?:hours?|days?|months?|years?)\b", re.I)
 TABLE_HEADERS = {
     "sku": "sku", "item code": "sku", "part number": "sku",
     "item": "name", "product": "name", "description": "name", "product name": "name", "item name": "name",
     "qty": "quantity", "quantity": "quantity", "unit price": "unit_price", "price per unit": "unit_price",
+    "line total": "line_total", "extended price": "line_total",
 }
+
+
+def table_labels(cells):
+    return [TABLE_HEADERS.get(re.sub(r"\s*\(USD\)$", "", cell, flags=re.I).lower()) for cell in cells]
 
 
 def literal_match(value, source):
@@ -168,8 +196,10 @@ def quote_rows(text):
             columns = None
             continue
         cells = [cell.strip() for cell in row.strip("|").split("|")]
-        labels = [TABLE_HEADERS.get(re.sub(r"\s*\(USD\)$", "", cell, flags=re.I).lower()) for cell in cells]
+        labels = table_labels(cells)
         if {"sku", "name", "quantity", "unit_price"}.issubset(labels):
+            recognized = [label for label in labels if label]
+            malformed |= len(recognized) != len(set(recognized))
             columns = labels
             continue
         if columns is not None:
@@ -180,9 +210,18 @@ def quote_rows(text):
             name = values.get("name", "")
             quantity = values.get("quantity", "")
             price = normalize_value("unit_price", values.get("unit_price", ""))
-            if len(cells) != len(columns) or not sku or not name or not quantity.isascii() or not quantity.isdigit() or price is None:
+            if (len(cells) != len(columns) or not sku or not name or len(quantity) > 7
+                    or not quantity.isascii() or not quantity.isdigit() or price is None):
                 malformed = True
                 continue
+            if any(label is None and unclassified_claim(cell) for label, cell in zip(columns, cells)):
+                malformed = True
+                continue
+            if "line_total" in values:
+                line_total = normalize_value("unit_price", values["line_total"])
+                if line_total is None or Decimal(line_total) != int(quantity) * Decimal(price):
+                    malformed = True
+                    continue
             lines.append(EvidenceLine(sku=sku, name=name, quantity=int(quantity), unit_price=price, evidence=row))
         elif match := ITEM.fullmatch(row):
             lines.append(EvidenceLine(sku=match[1], name=match[2], quantity=int(match[3]), unit_price=match[4], evidence=row))
@@ -201,6 +240,84 @@ def literal_quote(text):
     conditions = [m.strip() for m in re.findall(r"^Condition:\s*(.+)$", text, re.M | re.I)]
     ambiguous = malformed or any(len(found) > 1 for found in matches.values())
     return ExtractedQuote(items=lines, terms=terms, conditions=conditions), ambiguous
+
+
+def unclassified_claim(fragment, *, include_labels=True):
+    without_duration = NON_PRICE_DURATION.sub("", fragment)
+    return (bool(NUMBER_IN_SOURCE.search(without_duration))
+            or any(category(char) == "Sc" for char in fragment)
+            or (include_labels and bool(COMMERCIAL_LANGUAGE.search(fragment))))
+
+
+def quote_fragments(line):
+    # Sentence boundaries do not split decimals, SKUs or table cells.
+    return [part.strip() for part in re.split(r"(?<=\.)[ \t]+", line) if part.strip()]
+
+
+def independent_quote(clean_pages, original_pages, *, allow_prose):
+    """Read supported source layouts and account for competing claims across the document."""
+    text = "\n".join(clean_pages)
+    items, malformed = quote_rows(text)
+    table_rows = {item.evidence for item in items}
+    projected = []
+    terms = []
+    grand_totals, line_totals = [], []
+    unsupported = False
+    conditions = []
+    for original, clean in zip(original_pages, clean_pages, strict=True):
+        accepted = []
+        projected.append(accepted)
+        for raw in original.splitlines():
+            if INSTRUCTION.search(raw) and unclassified_claim(raw, include_labels=False):
+                unsupported = True
+        for raw in clean.splitlines():
+            line = raw.strip()
+            if line.casefold().startswith("condition:"):
+                condition = line[10:].strip()
+                if unclassified_claim(condition):
+                    unsupported = True
+                elif condition:
+                    conditions.append(condition)
+                continue
+            if "|" in line:
+                cells = [cell.strip() for cell in line.strip("|").split("|")]
+                if (line in table_rows or {"sku", "name", "quantity", "unit_price"}.issubset(table_labels(cells))
+                        or all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells)):
+                    accepted.append(line)
+                elif unclassified_claim(line):
+                    unsupported = True
+                continue
+            for fragment in quote_fragments(line):
+                if match := QUOTED_TOTAL.fullmatch(fragment):
+                    grand_totals.append(match[1])
+                    continue
+                if match := LINE_TOTAL.fullmatch(fragment):
+                    line_totals.append(match[1])
+                    continue
+                if allow_prose and (match := PROSE_ITEM.fullmatch(fragment)):
+                    items.append(EvidenceLine(sku=match["sku"], name=match["name"], quantity=int(match["quantity"]),
+                                              unit_price=match[4], evidence=fragment))
+                    accepted.append(fragment)
+                    continue
+                for key, pattern in TERM_PATTERNS.items():
+                    alternatives = (pattern, PROSE_TERMS[key]) if allow_prose else (pattern,)
+                    match = next((found for expression in alternatives
+                                  if (found := re.fullmatch(expression + r"\.?", fragment, re.I))), None)
+                    if match:
+                        terms.append(Term(key=key, value=match[1].upper(), evidence=fragment))
+                        accepted.append(fragment)
+                        break
+                else:
+                    if unclassified_claim(fragment):
+                        unsupported = True
+    if (malformed or len({line.sku.casefold() for line in items}) != len(items)
+            or len({term.key for term in terms}) != len(terms)):
+        return None, [], [], [], "Conflicting commercial terms require human correction."
+    if unsupported:
+        return None, [], [], [], "The source contains an unverified commercial claim. Confirm pricing and terms before ranking."
+    return ExtractedQuote(items=items, terms=terms, conditions=conditions), [
+        "\n".join(parts) for parts in projected if parts
+    ], grand_totals, line_totals, None
 
 
 def proven_term(term, text):
@@ -258,14 +375,14 @@ def same_value(key, left, right):
     return Decimal(left) == Decimal(right)
 
 
-def reader_disagreements(literal: ExtractedQuote, model: ExtractedQuote, *, complete=True):
+def reader_disagreements(literal: ExtractedQuote, model: ExtractedQuote):
     """List commercial fields where the model reading differs from the literal parse."""
     disputed = set()
     literal_terms = {term.key: normalize_value(term.key, term.value) for term in literal.terms}
     observed_terms = set()
     for term in model.terms:
         value = normalize_value(term.key, term.value)
-        if term.key in literal_terms and (term.key in observed_terms or not same_value(term.key, value, literal_terms[term.key])):
+        if term.key not in literal_terms or term.key in observed_terms or not same_value(term.key, value, literal_terms[term.key]):
             disputed.add(term.key.replace("_", " "))
         observed_terms.add(term.key)
     disputed.update(key.replace("_", " ") for key in literal_terms.keys() - observed_terms)
@@ -275,10 +392,7 @@ def reader_disagreements(literal: ExtractedQuote, model: ExtractedQuote, *, comp
     for line in model.items:
         sku = line.sku.strip().upper()
         reference = literal_lines.get(sku)
-        if reference is None:
-            if complete:
-                disputed.add(f"SKU {sku}")
-        elif (sku in observed_skus or line.quantity != reference.quantity or not same_value(
+        if (reference is None or sku in observed_skus or line.quantity != reference.quantity or not same_value(
             "unit_price", normalize_value("unit_price", line.unit_price), normalize_value("unit_price", reference.unit_price),
         )):
             disputed.add(f"SKU {sku}")
@@ -288,41 +402,23 @@ def reader_disagreements(literal: ExtractedQuote, model: ExtractedQuote, *, comp
 
 
 def extract_quote(pages, trace: Trace):
+    started = perf_counter()
     clean, injection = sanitized(pages)
     text = "\n".join(clean)
-    candidate, ambiguous = literal_quote(text)
-    table_rows = candidate.items
+    candidate, evidence_pages, totals, line_totals, error = independent_quote(clean, pages, allow_prose=config.LIVE)
     alerts = ["Instruction-like text removed from model input."] if injection else []
-    if config.LIVE:
-        extracted = trace.structured(
-            "quote_extraction",
-            EXTRACTION_RULES + "\n" + QUOTE_LAYOUT + "\n"
-            "Extract USD quotation lines and commercial terms. Use plain USD for currency, plain numbers "
-            "without units or commas for numeric values, and integer day counts. Evidence for each item must show its SKU, "
-            "quantity and the explicit price per unit. Evidence for each term must include its label. "
-            "Report each observed SKU and each commercial term once. Document conditions must be verbatim.",
-            json.dumps({"pages": clean}), ExtractedQuote,
-        )
-        # A complete literal parse stays the source of record. The model then acts as an
-        # independent second reader: any disagreement on a commercial value goes to a person.
-        complete = bool(candidate.items) and len(candidate.terms) == len(TERM_PATTERNS)
-        if not ambiguous and (disputed := reader_disagreements(candidate, extracted, complete=complete)):
-            return None, [*alerts, "The AI reader and the literal parser disagree on "
-                          f"{', '.join(disputed)}. Confirm the values against the source."]
-        if not complete:
-            candidate = extracted
-    else:
-        trace.record("quote_extraction", "demo-literal-v1", perf_counter())
-    if ambiguous:
-        return None, [*alerts, "Conflicting commercial terms require human correction."]
+    if not config.LIVE:
+        trace.record("quote_extraction", "demo-literal-v2", started)
+    if error:
+        return None, [*alerts, error]
     proven = [term for term in candidate.terms if proven_term(term, text)]
     terms = {term.key: normalize_value(term.key, term.value) for term in proven}
-    if len(terms) != len(TERM_PATTERNS) or len(proven) != len(TERM_PATTERNS):
+    if not candidate.items or len(terms) != len(TERM_PATTERNS):
         return None, [*alerts, "Missing, conflicting or unsupported commercial terms. Review the source."]
     normalized_lines = []
     for line in candidate.items:
         unit_price = normalize_value("unit_price", line.unit_price)
-        if not proven_line(line, text, table_rows):
+        if not proven_line(line, text, candidate.items):
             return None, [*alerts, "A quoted item could not be tied to its source."]
         normalized_lines.append({**line.model_dump(exclude={"evidence"}), "unit_price": unit_price})
     try:
@@ -334,10 +430,27 @@ def extract_quote(pages, trace: Trace):
         })
     except (ValidationError, ValueError):
         return None, [*alerts, "The extracted quotation did not pass the pricing schema."]
-    totals = QUOTED_TOTAL.findall(text)
-    calculated = Decimal(price(data)["total"])
-    if any(Decimal(total.replace(",", "")) != calculated for total in totals):
+    pricing = price(data)
+    if any(Decimal(total.replace(",", "")) != Decimal(pricing["total"]) for total in totals):
         return None, [*alerts, "The quoted grand total differs from the calculated total. Confirm the charges."]
+    if line_totals and (len(data.items) != 1 or any(
+        Decimal(total.replace(",", "")) != Decimal(pricing["subtotal"]) for total in line_totals
+    )):
+        return None, [*alerts, "The stated line total could not be reconciled with the verified unit price."]
+    if config.LIVE:
+        extracted = trace.structured(
+            "quote_extraction",
+            EXTRACTION_RULES + "\n" + QUOTE_LAYOUT + "\n"
+            "Read all USD quotation lines and terms shown, including supported prose rows. For each table item, "
+            "copy the entire product name from its description column. Use plain USD for currency, plain numbers "
+            "without units or commas for numeric values, and integer day counts. Evidence for each item must show its SKU, "
+            "quantity and the explicit price per unit. Evidence for each term must include its label. "
+            "Report each observed SKU and each commercial term once. Leave conditions empty.",
+            json.dumps({"pages": evidence_pages}), ExtractedQuote,
+        )
+        if disputed := reader_disagreements(candidate, extracted):
+            return None, [*alerts, "The AI reader and the literal parser disagree on "
+                          f"{', '.join(disputed)}. Confirm the values against the source."]
     return data, alerts
 
 

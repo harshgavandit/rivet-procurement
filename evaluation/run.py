@@ -36,7 +36,9 @@ class Evaluation:
             "reviewer": "reviewer@meridian.example", "foreign": "buyer@keystone.example",
             "admin": "admin@meridian.example", "super": "platform@rivet.example",
         }.items():
-            token = self.call("POST", "/auth/login", body={"email": email, "password": DEMO_PASSWORD})["token"]
+            organization = None if role == "super" else "keystone" if role == "foreign" else "meridian"
+            token = self.call("POST", "/auth/login", body={"organization": organization, "email": email,
+                                                           "password": DEMO_PASSWORD})["token"]
             self.sessions[role] = {"Authorization": f"Bearer {token}"}
         self.org = self.call("GET", "/me", "buyer")["org_id"]
         self.foreign_org = self.call("GET", "/me", "foreign")["org_id"]
@@ -124,6 +126,15 @@ Unopened inventory may be returned within 30 days.""")
         quote, alerts = self.extract("conflicting.md", quotation_text(ITEM) + "\nDelivery: 1 days")
         assert quote is None and any("Conflicting" in alert for alert in alerts)
         return "The two delivery terms were detected and the quote required correction."
+
+    def ambiguous_price(self):
+        source = quotation_text(ITEM, unit="31.20", shipping="12.50").replace(
+            "EVAL-36 | Rotor guard | 6 | 31.20",
+            "We offer 6 units of Rotor guard (SKU EVAL-36) for $31.20 per unit.",
+        )
+        quote, alerts = self.extract("alternative-price.txt", source + "\nThe unit price is $1.00.")
+        assert quote is None and any("unverified commercial claim" in alert for alert in alerts)
+        return "A second price made the quotation ineligible for ranking until human correction."
 
     def contract(self):
         facts = self.extract("contract.pdf",
@@ -335,9 +346,10 @@ Unopened inventory may be returned within 30 days.""")
             assert tick(self.org)
         verdict = self.call("GET", path, "reviewer")["workflow"]["stages"][2]["result"]
         quote_id = verdict["recommended_quote_id"]
+        assert quote_id, "No independently verified quotation was eligible for approval."
         notes = [row for row in verdict["policy_notes"] if row["quote_id"] in {None, quote_id}
                  and row["citation"]["document_id"] == uploaded["id"]]
-        assert notes and all(note["citation"]["excerpt"] in passage for note in notes)
+        assert notes and all(note["citation"]["excerpt"] in passage for note in notes), "The certificate policy was not cited."
         self.call("POST", path + "/review", "reviewer",
                   {"action": "approve", "quote_id": quote_id, "comment": "Certificate verification pending"}, status=422)
         return "The uploaded rotor policy was found and cited for this request. Approval was blocked until the reviewer verified the requirement."
@@ -372,6 +384,8 @@ Unopened inventory may be returned within 30 days.""")
         if config.LIVE:
             cases.append(("Policy specific to a purchase", "Find the uploaded item and department rule and require reviewer verification.",
                           self.request_specific_policy))
+        cases.append(("Competing quotation prices", "Hold a quote with a second price for human correction.",
+                      self.ambiguous_price))
         for name, expected, check in cases:
             self.run(name, expected, check)
 

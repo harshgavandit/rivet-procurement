@@ -40,6 +40,7 @@ export type RequestRow = {
   priority: string; budget: Scalar; delivery_date: string; status: RequestStatus; items: Item[]
   created_at: string; updated_at: string
   workflow?: Workflow | null; quotes?: Quote[]; documents?: DocumentRecord[]; history?: History[]
+  orders?: Pick<Order, 'id' | 'number' | 'status'>[]
 }
 export type DocumentRecord = {
   id: string; title: string; filename: string; kind: string; created_at: string; extraction_status: string

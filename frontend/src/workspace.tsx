@@ -254,7 +254,9 @@ export function OrderDetail({ user }: { user: User }) {
     {status && <Modal title="Update order status" onClose={() => { if (!action.busy) setStatus(null) }}>
       <ErrorNotice message={action.error} /><form onSubmit={submit(() => action.run(async () => {
         await send(`/orders/${id}`, { status }, 'PATCH'); result.reload(); setStatus(null)
-      }, 'Order status updated.'))}><p>Change {code('PO', row.number)} to {status}?</p>
+      }, 'Order status updated.'))}><p>{status === 'cancelled'
+        ? `Cancel ${code('PO', row.number)} and return the request to draft? A replacement needs a fresh analysis and approval.`
+        : `Change ${code('PO', row.number)} to ${status}?`}</p>
         <FormActions label="Confirm status" busy={action.busy} onCancel={() => setStatus(null)} /></form>
     </Modal>}
   </>

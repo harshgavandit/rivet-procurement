@@ -38,7 +38,8 @@ def roles(client):
     for name, email in {"buyer": "buyer@meridian.example", "employee": "employee@meridian.example",
                         "approver": "reviewer@meridian.example", "admin": "admin@meridian.example",
                         "super": "platform@rivet.example", "other": "buyer@keystone.example"}.items():
-        auth = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+        organization = None if name == "super" else "keystone" if name == "other" else "meridian"
+        auth = client.post("/api/auth/login", json={"organization": organization, "email": email, "password": DEMO_PASSWORD})
         assert auth.status_code == 200, auth.text
         headers = {"Authorization": "Bearer " + auth.json()["token"]}
         users[name] = headers, client.get("/api/me", headers=headers).json()
@@ -100,6 +101,42 @@ def test_permissions_organization_admin_super_admin_and_tool_registry(client, ro
     assert client.post("/api/tools/get_supplier", headers=buyer, json={"supplier_id": target["id"]}).status_code == 404
     assert client.post("/api/tools/get_supplier", headers=buyer, json={"supplier_id": "fake"}).status_code == 422
     assert client.post("/api/tools/issue_order", headers=buyer, json={}).status_code == 404
+
+
+def test_member_email_is_unique_within_an_organization_only(client, roles):
+    admin, meridian = roles["admin"]
+    platform, _ = roles["super"]
+    suffix = uuid4().hex[:12]
+    foreign_slug = f"privacy-{suffix}"
+    email = f"shared-{suffix}@records.example"
+    foreign = client.post("/api/platform/organizations", headers=platform, json={
+        "name": "Synthetic shared address workspace", "slug": foreign_slug,
+        "admin": {"name": "Foreign administrator", "email": email, "password": DEMO_PASSWORD, "role": "org_admin"},
+    })
+    assert foreign.status_code == 201, foreign.text
+    member = {
+        "name": "Synthetic shared address", "email": email.upper(),
+        "password": "Separate-demo-password-42", "role": "employee",
+    }
+    created = client.post("/api/members", headers=admin, json=member)
+    assert created.status_code == 201, created.text
+    assert created.json()["id"] != foreign.json()["admin"]["id"]
+    assert client.post("/api/members", headers=admin, json={**member, "email": email}).status_code == 409
+
+    def sign_in(organization, password):
+        return client.post("/api/auth/login", json={"organization": organization, "email": email, "password": password})
+
+    for slug, password, organization, role in [
+        ("meridian", member["password"], meridian["org_id"], "employee"),
+        (foreign_slug, DEMO_PASSWORD, foreign.json()["id"], "org_admin"),
+    ]:
+        auth = sign_in(slug, password)
+        assert auth.status_code == 200, auth.text
+        me = client.get("/api/me", headers={"Authorization": "Bearer " + auth.json()["token"]}).json()
+        assert (me["org_id"], me["role"]) == (organization, role)
+    failed = [sign_in(slug, DEMO_PASSWORD) for slug in ("meridian", "unassigned", None)]
+    assert all(response.status_code == 401 for response in failed)
+    assert failed[0].json() == failed[1].json() == failed[2].json()
 
 
 def test_workflow_retries_and_approval_gate_end_to_end(client, roles):
@@ -246,7 +283,7 @@ def test_new_organizations_have_independent_sequences_and_supplier_categories(cl
             "admin": {"name": "Test administrator", "email": email, "password": DEMO_PASSWORD, "role": "org_admin"},
         })
         assert org.status_code == 201, org.text
-        auth = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+        auth = client.post("/api/auth/login", json={"organization": slug, "email": email, "password": DEMO_PASSWORD})
         headers = {"Authorization": "Bearer " + auth.json()["token"]}
         assert client.get("/api/suppliers/categories", headers=headers).json() == []
         namespaces.append(headers)
@@ -443,6 +480,112 @@ def test_order_confirmation_requires_current_delivery_and_active_supplier(client
     issued = client.post(f"/api/order-proposals/{refreshed.json()['id']}/confirm", headers=buyer)
     assert issued.status_code == 201
     assert "approval_returned" in [entry["action"] for entry in issued.json()["snapshot"]["approval_history"]]
+
+
+def test_cancelled_order_can_be_replaced_only_after_fresh_approval(client, roles):
+    employee, _ = roles["employee"]
+    buyer, _ = roles["buyer"]
+    approver, _ = roles["approver"]
+    foreign, _ = roles["other"]
+    request = make_request(client, employee)
+    path = f"/api/requests/{request['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    suppliers = client.get("/api/suppliers", headers=buyer).json()[:2]
+    for supplier in suppliers:
+        assert upload(client, buyer, request["id"], supplier["id"], "original.md", quotation_text(ITEM)).status_code == 201
+
+    def approve_and_prepare():
+        assert client.post(path + "/run", headers=buyer).status_code == 202
+        for _ in range(3):
+            assert tick(request["org_id"])
+        verdict = client.get(path, headers=approver).json()["workflow"]["stages"][2]["result"]
+        approved = client.post(path + "/review", headers=approver, json={
+            "action": "approve", "quote_id": verdict["recommended_quote_id"], "comment": "Verified revised purchase.",
+        })
+        assert approved.status_code == 200, approved.text
+        proposal = client.post(path + "/order-proposal", headers=buyer)
+        assert proposal.status_code == 201, proposal.text
+        return f"/api/order-proposals/{proposal.json()['id']}/confirm"
+
+    original_confirm = approve_and_prepare()
+    original = client.post(original_confirm, headers=buyer).json()
+    original_path = f"/api/orders/{original['id']}"
+    cancel = {"status": "cancelled"}
+    assert client.patch(original_path, headers=foreign, json=cancel).status_code == 404
+    assert client.patch(original_path, headers=approver, json=cancel).status_code == 403
+    assert client.patch(original_path, headers=buyer, json=cancel).json()["status"] == "cancelled"
+    assert client.get(path, headers=employee).json()["status"] == "draft"
+    assert client.post(path + "/order-proposal", headers=buyer).status_code == 409
+    assert client.post(original_confirm, headers=buyer).json()["status"] == "cancelled"
+
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    for supplier in suppliers:
+        assert upload(client, buyer, request["id"], supplier["id"], "revised.md",
+                      quotation_text(ITEM, unit="120.00")).status_code == 201
+    replacement_confirm = approve_and_prepare()
+    assert replacement_confirm != original_confirm
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        confirmations = list(pool.map(lambda _: client.post(replacement_confirm, headers=buyer), range(2)))
+    assert all(response.status_code == 201 for response in confirmations)
+    replacement = confirmations[0].json()
+    assert replacement["id"] == confirmations[1].json()["id"] != original["id"]
+    assert replacement["total"] != original["total"]
+    assert client.patch(original_path, headers=buyer, json=cancel).status_code == 200
+    detail = client.get(path, headers=employee).json()
+    assert detail["status"] == "ordered"
+    assert [(row["id"], row["status"]) for row in detail["orders"]] == [
+        (replacement["id"], "issued"), (original["id"], "cancelled"),
+    ]
+    assert len([item for item in detail["history"] if item["action"] == "order_cancelled"]) == 1
+    assert client.get(original_path, headers=buyer).json()["snapshot"] == original["snapshot"]
+
+
+def test_older_quote_results_must_be_rechecked_before_a_new_approval_or_order(client, roles):
+    buyer, _ = roles["buyer"]
+    approver, _ = roles["approver"]
+    employee, _ = roles["employee"]
+    request = make_request(client, employee)
+    path = f"/api/requests/{request['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    for supplier in client.get("/api/suppliers", headers=buyer).json()[:2]:
+        assert upload(client, buyer, request["id"], supplier["id"], "prior.md", quotation_text(ITEM)).status_code == 201
+
+    def analyze():
+        assert client.post(path + "/run", headers=buyer).status_code == 202
+        for _ in range(3):
+            assert tick(request["org_id"])
+        return client.get(path, headers=approver).json()["workflow"]["stages"][2]["result"]
+
+    verdict = analyze()
+    with connection(request["org_id"]) as db:
+        db.execute("update quotes set evidence_version=0 where request_id=%s", (request["id"],))
+    approval = {"action": "approve", "quote_id": verdict["recommended_quote_id"], "comment": "Reviewed quote evidence."}
+    refusal = client.post(path + "/review", headers=approver, json=approval)
+    assert refusal.status_code == 409 and "checks changed" in refusal.json()["detail"]
+    returned = client.post(path + "/review", headers=approver, json={
+        "action": "request_changes", "comment": "Recheck evidence under the updated rules.",
+    })
+    assert returned.status_code == 200
+    assert analyze()["recommended_quote_id"] == approval["quote_id"]
+    assert client.post(path + "/review", headers=approver, json=approval).status_code == 200
+    with connection(request["org_id"]) as db:
+        db.execute("""update decisions set snapshot=snapshot-'quote_evidence_version'
+                      where request_id=%s and action='approve'""", (request["id"],))
+    refusal = client.post(path + "/order-proposal", headers=buyer)
+    assert refusal.status_code == 409 and "fresh analysis and approval" in refusal.json()["detail"]
+    assert client.get(path + "/order-preview", headers=buyer).status_code == 409
+
+
+def test_migration_reopens_historical_cancelled_orders(client, roles):
+    buyer, user = roles["buyer"]
+    cancelled = client.get("/api/orders?status=cancelled", headers=buyer).json()[-1]
+    with connection(user["org_id"]) as db:
+        db.execute("update requests set status='ordered',submitted_at=now() where id=%s", (cancelled["request_id"],))
+    migrate()
+    migrate()
+    request = client.get(f"/api/requests/{cancelled['request_id']}", headers=buyer).json()
+    assert request["status"] == "draft" and request["submitted_at"] is None
+    assert request["orders"] == [{"id": cancelled["id"], "number": cancelled["number"], "status": "cancelled"}]
 
 
 def test_organization_admin_cannot_award_own_analysis_or_issue_own_approval(client, roles):

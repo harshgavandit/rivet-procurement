@@ -10,6 +10,8 @@ flowchart LR
     D --> E["Reject or return to buyer or author"]
     D --> F["Approve a quote"]
     F --> G["Buyer confirms purchase order"]
+    G --> H["Cancellation returns request to draft"]
+    H --> A
 ```
 
 The request and order have separate sign-offs. A reviewer approves the supplier and quote revision. A buyer confirms the purchase order against that approved revision.
@@ -47,7 +49,7 @@ flowchart TB
         HUMAN{"Independent human decision"}
         NO["Record rejection or request corrections"]
         SNAP["Save approved quote, prices and source links"]
-        CONFIRM["Buyer confirmation<br/>Issue one purchase order"]
+        CONFIRM["Buyer confirmation<br/>Issue one active order per request"]
         HUMAN --> NO
         HUMAN --> SNAP --> CONFIRM
     end
@@ -64,6 +66,8 @@ Each run saves the rules it used, the result of each step, and any failed attemp
 The reviewer can return quotes to the buyer, or return the request to its author as a draft. The author can change items, budget, or delivery date and resubmit. A fresh comparison checks existing quotes against the updated request.
 
 Preparing or issuing an order checks that the supplier is active and the approved delivery date is still reachable. A buyer can return an approved request to the author before issuance. The earlier approval stays in the history, and issuing an order requires a fresh approval.
+
+Cancelling an issued or acknowledged order keeps its original order number and approval snapshot. The request returns to draft. Resubmitting it starts a new review, and a replacement receives its own order number. PostgreSQL permits at most one non-cancelled order on the request.
 
 The worker uses PostgreSQL row locks so two workers cannot take the same job. It has three minutes to pick up a claimed job before another worker can recover it. Timeouts and provider rate limits get up to two automatic retries. A buyer can resume a failed job using the latest saved step. PostgreSQL commits quote changes and step results together.
 
@@ -89,12 +93,13 @@ Adding one unit keeps same-day and zero-cost offers well-defined. The score uses
 
 | Risk | Control |
 | --- | --- |
-| Wrong organization | The authenticated session assigns the tenant context. Tenant SQL uses declared foreign keys, transaction-local scope, and forced row-level security. Employees see their own request records and associated workflow executions. Platform administrators provision workspaces without reading tenant purchasing data. |
-| Injected instructions in a quote | Files enter the system as data. Clearly instruction-like lines are flagged and excluded from model inputs. Provider calls use structured extraction without tools. Commercial facts must be supported by literal evidence. In live mode the model and a deterministic parser read the quote independently, and any disagreement on a SKU, quantity, price or term needs human correction. Review is mandatory and deterministic controls decide eligibility and ranking. |
+| Wrong organization | Sign-in uses the organization slug and email. Accounts in different workspaces can share an email without sharing passwords or roles. The authenticated session assigns the tenant context, and PostgreSQL applies row-level security. Platform administrators use a separate sign-in scope to provision workspaces. |
+| Injected instructions in a quote | The original file remains available for review. The extraction model receives only recognized commercial passages and has no tools. A separate source check looks for competing amounts across every page, including text removed by the instruction filter. Quote comments are available to people in the workspace. |
+| Unclear quotation pricing | Rivet checks the supported item and term layouts on the full document. Unrecognized amounts, conflicting terms, and model disagreements require correction before ranking. Unsupported layouts can be corrected by a buyer and still need an independent approval. Older, unissued approvals must go through the updated checks. |
 | Unfounded policy answer | The app checks each quoted passage against the stored organization document. In live mode it also searches for policies specific to the request's department and items. If a cited requirement needs a closer look, the reviewer must verify it before approving. The issued order keeps those notes. Newly uploaded policies require a fresh analysis before an open review can be approved. The configured numeric rules still decide whether a quote is eligible. |
 | Unapproved tool actions | The server checks the user's role and the tool inputs. The assistant can look up a supplier, search policies, or read an approved draft preview. The buyer uses a separate confirmation button to issue an order. |
 | One person controlling a purchase | The request author cannot decide its review. The buyer who ran the analysis cannot approve it, and the approver cannot issue the order. Organization admins hold both buyer and reviewer permissions, so these checks apply to them too. Order status changes are added to the request history. |
-| Two confirmations for one request | PostgreSQL allows one order per request. Repeating the same valid confirmation returns the order already issued. |
+| Two confirmations for one request | PostgreSQL allows one non-cancelled order per request. Repeating a confirmation returns the order originally issued by that proposal, even after it has been cancelled. |
 | Stale credentials | The worker removes expired sessions and old rate-limit windows every ten minutes. |
 | Sensitive diagnostics | The AI log contains the operation, provider, model, timing, token usage, estimated price, and sanitized error code. Uploaded text and prompts are omitted from operational traces. |
 

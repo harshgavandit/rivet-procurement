@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .ai import AIError, Trace
 from .db import connection, jsonb
-from .evidence import extract_contract, extract_quote
+from .evidence import QUOTE_EVIDENCE_VERSION, extract_contract, extract_quote
 from .models import QuoteData, Settings, money, price
 from .policy import request_policy_evidence
 
@@ -49,6 +49,9 @@ def compare(request, quotes, settings):
                "score": None, "pricing": None, "components": {}, "complete": False, "active": quote["active"]}
         rows.append(row)
         if not quote["data"]:
+            continue
+        if quote["status"] == "validated" and quote["evidence_version"] < QUOTE_EVIDENCE_VERSION:
+            row["alerts"] = [*row["alerts"], "This quotation requires a fresh analysis under the current evidence checks."]
             continue
         data = QuoteData.model_validate(quote["data"])
         offered = {item.sku: item.quantity for item in data.items}
@@ -150,8 +153,9 @@ def run_extraction(db, request, trace):
                    (jsonb(result), doc["id"]))
     pending = db.execute(
         """select q.id,d.pages,d.id as document_id from quotes q join documents d
-           on (q.org_id,q.document_id)=(d.org_id,d.id) where q.request_id=%s and q.status='pending'""",
-        (request["id"],),
+           on (q.org_id,q.document_id)=(d.org_id,d.id) where q.request_id=%s
+           and (q.status='pending' or (q.status='validated' and q.evidence_version<%s))""",
+        (request["id"], QUOTE_EVIDENCE_VERSION),
     ).fetchall()
     for quote in pending:
         try:
@@ -161,8 +165,9 @@ def run_extraction(db, request, trace):
                 raise
             data, alerts = None, ["The provider returned no valid quote data. Review the source."]
         status = "validated" if data else "needs_correction"
-        db.execute("update quotes set data=%s,status=%s,alerts=%s where id=%s",
-                   (jsonb(data.model_dump(mode="json")) if data else None, status, jsonb(alerts), quote["id"]))
+        db.execute("update quotes set data=%s,status=%s,alerts=%s,evidence_version=%s where id=%s",
+                   (jsonb(data.model_dump(mode="json")) if data else None, status, jsonb(alerts),
+                    QUOTE_EVIDENCE_VERSION, quote["id"]))
         db.execute("update documents set extraction_status=%s where id=%s", (status, quote["document_id"]))
     quotes = quotes_for(db, request["id"])
     return {"documents_processed": len(pending) + len(attachments),

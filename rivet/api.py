@@ -12,7 +12,7 @@ from pydantic import Field
 from . import config
 from .ai import AIError, Trace
 from .db import connection, jsonb
-from .evidence import cited_answer, index_document, read_upload, search_policies, store_document
+from .evidence import QUOTE_EVIDENCE_VERSION, cited_answer, index_document, read_upload, search_policies, store_document
 from .models import (
     Comment, Correction, Login, MemberInput, OrganizationInput, Payload, Question, RequestInput,
     Review, Settings, SupplierInput, TenantRole,
@@ -233,6 +233,9 @@ def request_detail(request_id: UUID, user: User):
         ).fetchall()
         row["quotes"] = quotes_for(db, request_id)
         row["workflow"] = get_workflow(db, request_id)
+        row["orders"] = db.execute(
+            "select id,number,status from orders where request_id=%s order by number desc", (request_id,),
+        ).fetchall()
         row["history"] = db.execute(
             """select id,author_name,action,comment,created_at,quote_id from decisions
                where request_id=%s order by created_at,id""", (request_id,),
@@ -307,7 +310,7 @@ def upload_quote(request_id: UUID, user: User, supplier_id: UUID = Form(...), fi
         return db.execute(
             """insert into quotes(org_id,request_id,supplier_id,document_id) values(%s,%s,%s,%s)
                on conflict(org_id,request_id,supplier_id) do update set document_id=excluded.document_id,
-               revision=quotes.revision+1,status='pending',data=null,alerts='[]' returning *""",
+               revision=quotes.revision+1,status='pending',data=null,alerts='[]',evidence_version=0 returning *""",
             (user["org_id"], request_id, supplier_id, doc["id"]),
         ).fetchone()
 
@@ -321,8 +324,8 @@ def correct_quote(request_id: UUID, quote_id: UUID, body: Correction, user: User
         old = lookup(db, "select id,data,alerts,revision,document_id from quotes where id=%s and request_id=%s",
                      (quote_id, request_id), "Quotation")
         row = db.execute(
-            """update quotes set data=%s,status='corrected',revision=revision+1 where id=%s returning *""",
-            (jsonb(body.data.model_dump(mode="json")), quote_id),
+            """update quotes set data=%s,status='corrected',revision=revision+1,evidence_version=%s where id=%s returning *""",
+            (jsonb(body.data.model_dump(mode="json")), QUOTE_EVIDENCE_VERSION, quote_id),
         ).fetchone()
         db.execute("update documents set extraction_status='corrected' where id=%s", (old["document_id"],))
         add_decision(db, user, request, "quote_corrected", body.comment, quote_id=quote_id, snapshot={
@@ -615,14 +618,23 @@ def order_detail(order_id: UUID, user: User):
 def update_order(order_id: UUID, body: OrderStatus, user: User):
     require(user, BUYERS)
     with connection(user["org_id"]) as db:
+        link = lookup(db, "select request_id from orders where id=%s", (order_id,), "Order")
+        request = get_request(db, user, link["request_id"], lock=True)
         row = lookup(db, "select * from orders where id=%s for update", (order_id,), "Order")
+        if body.status == "cancelled" and row["status"] == "cancelled":
+            return row
         transitions = {"issued": {"acknowledged", "cancelled"}, "acknowledged": {"received", "cancelled"}}
         if body.status not in transitions.get(row["status"], set()):
             raise HTTPException(409, "This order status transition is not allowed")
-        request = get_request(db, user, row["request_id"])
         add_decision(db, user, request, f"order_{body.status}",
-                     f"Purchase order PO-{row['number']:04d} marked {body.status}.")
-        return db.execute("update orders set status=%s where id=%s returning *", (body.status, order_id)).fetchone()
+                     f"Purchase order PO-{row['number']:04d} marked {body.status}.",
+                     snapshot={"order_id": str(order_id)})
+        updated = db.execute("update orders set status=%s where id=%s returning *", (body.status, order_id)).fetchone()
+        if body.status == "cancelled":
+            db.execute(
+                "update requests set status='draft',submitted_at=null,updated_at=now() where id=%s", (request["id"],),
+            )
+        return updated
 
 
 @app.get("/api/settings")

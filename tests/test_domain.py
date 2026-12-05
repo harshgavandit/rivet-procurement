@@ -9,7 +9,10 @@ from pydantic import ValidationError
 
 from rivet import config
 from rivet.ai import Trace
-from rivet.evidence import EvidenceLine, Term, extract_quote, normalize_value, numeric_match, proven_line, proven_term, read_upload, sanitized
+from rivet.evidence import (
+    QUOTE_EVIDENCE_VERSION, EvidenceLine, Term, extract_quote, normalize_value, numeric_match, proven_line, proven_term,
+    read_upload, sanitized,
+)
 from rivet.models import QuoteData, RequestInput, Settings, price
 from rivet.seed import quotation_text
 from rivet.workflow import compare, verify
@@ -54,6 +57,18 @@ def test_bad_extraction_requires_correction(mutation):
     assert data is None and alerts
 
 
+def test_oversized_quote_quantity_requires_correction():
+    text = quotation_text(ITEM).replace("| 4 |", f"| {'9' * 5000} |")
+    data, alerts = extract_quote([text], Trace())
+    assert data is None and alerts
+
+
+def test_quote_keeps_full_non_price_conditions():
+    condition = "Returns accepted within 30 days. Keep the original packaging."
+    data, alerts = extract_quote([quotation_text(ITEM) + f"\nCondition: {condition}"], Trace())
+    assert not alerts and condition in data.conditions
+
+
 def test_landed_cost_rounds_tax_once_and_handles_zero_tax():
     data, _ = extract_quote([quotation_text(ITEM, unit="2.17", tax="8.25", shipping="2.50")], Trace())
     assert price(data) == {"subtotal": "8.68", "tax": "0.72", "shipping": "2.50", "total": "11.90"}
@@ -65,7 +80,8 @@ def test_ranking_uses_configured_weights_and_policy_eligibility():
     def record(name, **terms):
         data, alerts = extract_quote([quotation_text(ITEM, **terms)], Trace())
         return {"id": uuid4(), "supplier_id": uuid4(), "supplier": name, "revision": 1, "alerts": alerts,
-                "active": True, "data": data.model_dump(mode="json"), "on_time_pct": 90, "rating": 4.5}
+                "active": True, "data": data.model_dump(mode="json"), "on_time_pct": 90, "rating": 4.5,
+                "status": "validated", "evidence_version": QUOTE_EVIDENCE_VERSION}
     affordable = record("Honest", unit="80", delivery=5)
     fast_expensive = record("Faster", unit="110", delivery=1)
     injected = record("Injected", unit="140", delivery=50, payment=5, bad=True)

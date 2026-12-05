@@ -223,6 +223,12 @@ export function RequestDetail({ user }: { user: User }) {
         </Panel>}
       </div>
       <div className="stack">
+        {!!row.orders?.length && <Panel title="Purchase orders">
+          <div className="record-list">{row.orders.map((order) => <div className="record" key={order.id}>
+            <Link className="text-link" to={`/orders/${order.id}`}>{code('PO', order.number)}</Link>
+            <Badge status={order.status} />
+          </div>)}</div>
+        </Panel>}
         <Panel title="Workflow" action={row.workflow && <LinkButton to={`/workflows/${row.workflow.id}`}>Execution</LinkButton>}>
           {row.workflow ? <WorkflowTimeline workflow={row.workflow} /> : <Empty label="Analysis has not started" />}
         </Panel>

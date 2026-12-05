@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from .db import jsonb
+from .evidence import QUOTE_EVIDENCE_VERSION
 from .models import Review, money
 from .security import BUYERS, REVIEWERS, get_request, lookup, require
 from .workflow import compare, get_workflow, quotes_for, verify
@@ -41,6 +42,8 @@ def review(db, user, request_id, body: Review):
         source = next(quote for quote in quotes if quote["id"] == body.quote_id)
         if source["revision"] != candidate["revision"] or not source["active"]:
             raise HTTPException(409, "The quote or supplier changed. Request a fresh comparison.")
+        if any(quote["status"] == "validated" and quote["evidence_version"] < QUOTE_EVIDENCE_VERSION for quote in quotes):
+            raise HTTPException(409, "Quotation evidence checks changed. Request quote changes and run a fresh analysis.")
         organization = db.execute(
             "select settings,policy_revision from organizations where id=%s for share", (user["org_id"],),
         ).fetchone()
@@ -59,6 +62,7 @@ def review(db, user, request_id, body: Review):
             raise HTTPException(409, "The quote no longer meets delivery or procurement controls")
         snapshot = {
             "quote_id": str(source["id"]), "quote_revision": source["revision"], "quote": source["data"],
+            "quote_evidence_version": QUOTE_EVIDENCE_VERSION,
             "supplier_id": str(source["supplier_id"]), "supplier": source["supplier"], "document_id": str(source["document_id"]),
             "document": source["filename"], "pricing": candidate["pricing"], "request": {
                 "id": str(request["id"]), "number": request["number"], "title": request["title"], "items": request["items"],
@@ -96,20 +100,30 @@ def approval_for(db, user, request_id, *, lock=False):
     request = get_request(db, user, request_id, lock=lock)
     if request["status"] not in {"approved", "ordered"}:
         raise HTTPException(409, "Human approval is required before preparing a purchase order")
-    approval = lookup(db, "select * from decisions where request_id=%s and action='approve' order by created_at desc limit 1",
-                      (request_id,), "Approval")
-    return request, approval
+    return request, latest_approval(db, request_id)
+
+
+def latest_approval(db, request_id):
+    return lookup(db, """select * from decisions where request_id=%s and action='approve'
+                         order by created_at desc,id desc limit 1""", (request_id,), "Approval")
 
 
 def preview_order(db, user, request_id):
     _, approval = approval_for(db, user, request_id)
+    check_current_evidence(approval["snapshot"])
     return {"requires_confirmation": True, "request_id": str(request_id), "approved": approval["snapshot"]}
+
+
+def check_current_evidence(snapshot):
+    if snapshot.get("quote_evidence_version", 0) < QUOTE_EVIDENCE_VERSION:
+        raise HTTPException(409, "Quotation evidence checks changed. Return this request for a fresh analysis and approval.")
 
 
 def check_issuable(db, approval, user):
     if approval["author_id"] == user["id"]:
         raise HTTPException(403, "The reviewer who approved this quote cannot also issue its purchase order.")
     snapshot = approval["snapshot"]
+    check_current_evidence(snapshot)
     supplier = db.execute("select active from suppliers where id=%s for share", (snapshot["supplier_id"],)).fetchone()
     if not supplier or not supplier["active"]:
         raise HTTPException(409, "The approved supplier is inactive. Return the request to its author for a new review.")
@@ -148,16 +162,17 @@ def propose(db, user, request_id):
 def issue(db, user, proposal_id):
     require(user, BUYERS)
     proposal = lookup(db, "select * from tool_proposals where id=%s", (proposal_id,), "Order proposal")
-    request, approval = approval_for(db, user, proposal["request_id"], lock=True)
+    request = get_request(db, user, proposal["request_id"], lock=True)
     proposal = lookup(db, "select * from tool_proposals where id=%s for update", (proposal_id,), "Order proposal")
     if proposal["actor_id"] != user["id"]:
         raise HTTPException(403, "The buyer who prepared the proposal must confirm it")
     if proposal["order_id"]:
         return lookup(db, "select * from orders where id=%s", (proposal["order_id"],), "Order")
+    if request["status"] != "approved":
+        raise HTTPException(409, "Current human approval is required before issuing a purchase order")
+    approval = latest_approval(db, request["id"])
     if proposal["expires_at"] <= datetime.now(timezone.utc) or approval["id"] != proposal["approval_id"]:
         raise HTTPException(409, "Prepare a fresh order proposal before confirming")
-    if request["status"] != "approved":
-        raise HTTPException(409, "This purchase order has already been issued")
     check_issuable(db, approval, user)
     snapshot = approval["snapshot"]
     history = db.execute(
