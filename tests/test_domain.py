@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from rivet import config
 from rivet.ai import Trace
-from rivet.evidence import Term, extract_quote, normalize_value, numeric_match, proven_term, read_upload, sanitized
+from rivet.evidence import EvidenceLine, Term, extract_quote, normalize_value, numeric_match, proven_line, proven_term, read_upload, sanitized
 from rivet.models import QuoteData, RequestInput, Settings, price
 from rivet.seed import quotation_text
 from rivet.workflow import compare, verify
@@ -112,3 +112,29 @@ def test_evidence_keeps_sentence_punctuation_and_matches_full_numbers():
     assert not proven_term(cash, cash.evidence)
     business_days = Term(key="delivery_days", value="8", evidence="Lead time is 8 business days.")
     assert not proven_term(business_days, business_days.evidence)
+
+
+def test_evidence_rejects_swapped_unit_price_and_delivery_numbers():
+    evidence = "6 units of Rotor guard (SKU EVAL-36) for $31.20 per unit. Total is $187.20."
+    line = EvidenceLine(sku="EVAL-36", name="Rotor guard", quantity=6, unit_price="31.20", evidence=evidence)
+    assert proven_line(line, evidence)
+    assert not proven_line(line.model_copy(update={"unit_price": "187.20"}), evidence)
+    assert not proven_line(line.model_copy(update={"quantity": 187}), evidence)
+    evidence = "Delivery: 14 days. Payment: Net 30 days."
+    assert proven_term(Term(key="delivery_days", value="14", evidence=evidence), evidence)
+    assert not proven_term(Term(key="delivery_days", value="30", evidence=evidence), evidence)
+    assert not proven_term(Term(key="payment_days", value="14", evidence=evidence), evidence)
+
+
+def test_markdown_headers_control_quantity_and_prices():
+    evidence = quotation_text(ITEM).replace(
+        "PX-1 | Rotor | 4 | 125.00",
+        "| Item | SKU | Unit price (USD) | Line total | Quantity |\n"
+        "| --- | --- | ---: | ---: | ---: |\n"
+        "| Rotor | PX-1 | $125.00 | $500.00 | 4 |",
+    )
+    quote, alerts = extract_quote([evidence], Trace())
+    assert not alerts
+    assert (quote.items[0].quantity, quote.items[0].unit_price) == (4, Decimal("125.00"))
+    quote, alerts = extract_quote([evidence.replace("$125.00", "unknown")], Trace())
+    assert quote is None and alerts

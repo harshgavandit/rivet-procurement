@@ -110,11 +110,16 @@ TERM_PATTERNS = {
 }
 ITEM = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*\|\s*([^|\n]+?)\s*\|\s*(\d+)\s*\|\s*\$?(\d+(?:\.\d{1,2})?)\s*$", re.M)
 TERM_LABELS = {
-    "currency": r"currency|USD", "tax_pct": r"tax|VAT|GST", "shipping": r"shipping|freight",
+    "currency": r"currency|denomination|priced in|quoted in|prices in", "tax_pct": r"tax|VAT|GST", "shipping": r"shipping|freight",
     "delivery_days": r"delivery|lead time|dispatch", "payment_days": r"payment|net",
 }
 NUMBER_IN_SOURCE = re.compile(r"(?<![\w.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\w|\.\d)")
 NUMERIC_VALUE = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+TABLE_HEADERS = {
+    "sku": "sku", "item code": "sku", "part number": "sku",
+    "item": "name", "product": "name", "description": "name", "product name": "name", "item name": "name",
+    "qty": "quantity", "quantity": "quantity", "unit price": "unit_price", "price per unit": "unit_price",
+}
 
 
 def literal_match(value, source):
@@ -144,6 +149,37 @@ def normalize_value(key, value):
     return found[1].replace(",", "") if found else None
 
 
+def quote_rows(text):
+    lines = []
+    columns = None
+    malformed = False
+    for raw in text.splitlines():
+        row = raw.strip()
+        if "|" not in row:
+            columns = None
+            continue
+        cells = [cell.strip() for cell in row.strip("|").split("|")]
+        labels = [TABLE_HEADERS.get(re.sub(r"\s*\(USD\)$", "", cell, flags=re.I).lower()) for cell in cells]
+        if {"sku", "name", "quantity", "unit_price"}.issubset(labels):
+            columns = labels
+            continue
+        if columns is not None:
+            if all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells):
+                continue
+            values = dict(zip(columns, cells))
+            sku = values.get("sku", "")
+            name = values.get("name", "")
+            quantity = values.get("quantity", "")
+            price = normalize_value("unit_price", values.get("unit_price", ""))
+            if len(cells) != len(columns) or not sku or not name or not quantity.isascii() or not quantity.isdigit() or price is None:
+                malformed = True
+                continue
+            lines.append(EvidenceLine(sku=sku, name=name, quantity=int(quantity), unit_price=price, evidence=row))
+        elif match := ITEM.fullmatch(row):
+            lines.append(EvidenceLine(sku=match[1], name=match[2], quantity=int(match[3]), unit_price=match[4], evidence=row))
+    return lines, malformed
+
+
 def literal_quote(text):
     matches = {}
     for key, pattern in TERM_PATTERNS.items():
@@ -152,10 +188,9 @@ def literal_quote(text):
         Term(key=key, value=found[0].group(1).upper(), evidence=found[0].group(0).strip())
         for key, found in matches.items() if len(found) == 1
     ]
-    lines = [EvidenceLine(sku=m[1], name=m[2], quantity=int(m[3]), unit_price=m[4], evidence=m[0].strip())
-             for m in ITEM.finditer(text)]
+    lines, malformed = quote_rows(text)
     conditions = [m.strip() for m in re.findall(r"^Condition:\s*(.+)$", text, re.M | re.I)]
-    ambiguous = any(len(found) > 1 for found in matches.values())
+    ambiguous = malformed or any(len(found) > 1 for found in matches.values())
     return ExtractedQuote(items=lines, terms=terms, conditions=conditions), ambiguous
 
 
@@ -163,29 +198,61 @@ def proven_term(term, text):
     value = normalize_value(term.key, term.value)
     if value is None:
         return False
-    if term.key in {"delivery_days", "payment_days"} and re.search(r"\b(?:business|working)\s+days?\b", term.evidence, re.I):
+    evidence = term.evidence
+    if not (3 <= len(evidence) <= 600 and evidence in text and re.search(TERM_LABELS[term.key], evidence, re.I)):
         return False
-    if term.key == "tax_pct":
-        percentages = re.findall(NUMERIC_VALUE + r"\s*(?:%|percent\b)", term.evidence, re.I)
-        if not any(numeric_match(value, percentage) for percentage in percentages):
-            return False
-    return (
-        3 <= len(term.evidence) <= 600 and term.evidence in text
-        and bool(re.search(TERM_LABELS[term.key], term.evidence, re.I))
-        and (literal_match(value, term.evidence) if term.key == "currency" else numeric_match(value, term.evidence))
+    if term.key == "currency":
+        return bool(re.search(r"(?:currency|denomination|priced in|quoted in|prices in)\s*[:=]?\s*(?:is\s+)?USD\b", evidence, re.I))
+    # Match the number to the commercial label or unit, rather than accepting
+    # any occurrence of that number in a sentence containing the label.
+    patterns = {
+        "tax_pct": rf"(?:sales tax|tax|VAT|GST)\b[ \t]*(?:(?:is|rate|of|at)\b[ \t]*){{0,2}}[:=]?[ \t]*{NUMERIC_VALUE}\s*(?:%|percent\b)",
+        "shipping": rf"(?:shipping|freight)(?:\s+(?:charge|cost|fee))?\s*(?:is|of|at|:|=)?\s*(?:USD\s*|\$\s*)?{NUMERIC_VALUE}(?![\w.,]\d)",
+        "delivery_days": r"(?:delivery|lead time|dispatch)\b\s*(?:time\s+)?(?:(?:is|in|of|within)\s+|:\s*){0,2}(\d+)\s*(?:calendar\s+)?days?\b",
+        "payment_days": r"(?:\bnet\s+|\bpayment(?:\s+terms?)?\b\s*(?:is|are|:|=)?\s*)(\d+)\s*(?:calendar\s+)?days?\b",
+    }
+    matches = re.findall(patterns[term.key], evidence, re.I)
+    return bool(matches) and all(numeric_match(value, match) for match in matches)
+
+
+def proven_line(line, text, rows=None):
+    evidence = line.evidence
+    if len(evidence) > 600 or evidence not in text or not line.sku or not line.name:
+        return False
+    if not literal_match(line.sku, evidence) or not literal_match(line.name, evidence):
+        return False
+    price = normalize_value("unit_price", line.unit_price)
+    if price is None:
+        return False
+    if "|" in evidence:
+        return any(row.evidence == evidence and row.sku.casefold() == line.sku.casefold()
+                   and row.name.casefold() == line.name.casefold() and row.quantity == line.quantity
+                   and numeric_match(price, row.unit_price) for row in (rows if rows is not None else quote_rows(text)[0]))
+    prose = re.sub(re.escape(line.sku), " ", evidence, flags=re.I)
+    prose = re.sub(re.escape(line.name), " ", prose, flags=re.I)
+    quantities = re.findall(r"\b(?:qty|quantity)\s*[:=]?\s*(\d+)\b|(?<![\w.,])(\d+)\s+(?:units?|pieces?|pcs)\b", prose, re.I)
+    unit_prices = re.findall(
+        rf"\b(?:unit price|price per unit)\s*[:=]?\s*(?:USD\s*|\$\s*)?{NUMERIC_VALUE}(?![\w.,]\d)"
+        rf"|(?:USD\s*|\$\s*)?{NUMERIC_VALUE}\s*(?:USD\s*)?(?:per\s+(?:unit|piece)|each|/\s*(?:unit|ea))\b",
+        prose, re.I,
     )
+    return (bool(quantities) and bool(unit_prices)
+            and all(int(left or right) == line.quantity for left, right in quantities)
+            and all(numeric_match(price, left or right) for left, right in unit_prices))
 
 
 def extract_quote(pages, trace: Trace):
     clean, injection = sanitized(pages)
     text = "\n".join(clean)
     candidate, ambiguous = literal_quote(text)
+    table_rows = candidate.items
     alerts = ["Instruction-like text removed from model input."] if injection else []
     if config.LIVE:
         extracted = trace.structured(
             "quote_extraction",
             EXTRACTION_RULES + " Extract USD quotation lines and commercial terms. Use plain USD for currency, plain numbers "
-            "without units or commas for numeric values, and integer day counts. Each row needs its exact evidence; "
+            "without units or commas for numeric values, and integer day counts. Evidence for each item must show its SKU, "
+            "quantity and the explicit price per unit. Evidence for each term must include its label. "
             "document conditions must be verbatim.",
             json.dumps({"pages": clean}), ExtractedQuote,
         )
@@ -203,12 +270,7 @@ def extract_quote(pages, trace: Trace):
     normalized_lines = []
     for line in candidate.items:
         unit_price = normalize_value("unit_price", line.unit_price)
-        commercial_evidence = re.sub(re.escape(line.sku), " ", line.evidence, flags=re.I) if line.sku else ""
-        commercial_evidence = re.sub(re.escape(line.name), " ", commercial_evidence, flags=re.I) if line.name else ""
-        if (len(line.evidence) > 600 or line.evidence not in text
-                or not literal_match(line.sku, line.evidence) or not literal_match(line.name, line.evidence)
-                or not unit_price or not numeric_match(line.quantity, commercial_evidence)
-                or not numeric_match(unit_price, commercial_evidence)):
+        if not proven_line(line, text, table_rows):
             return None, [*alerts, "A quoted item could not be tied to its source."]
         normalized_lines.append({**line.model_dump(exclude={"evidence"}), "unit_price": unit_price})
     try:
