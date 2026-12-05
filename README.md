@@ -87,7 +87,7 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 | --- | --- | --- |
 | Python and PostgreSQL tests | Demo mode with a dedicated database | 44 passed. They cover tenant isolation, role permissions, separation of duties, agreement between the AI reader and the parser, prices, approval, duplicate confirmations, workflow recovery, and session cleanup. |
 | Browser tests | Demo mode against Docker Compose | 6 passed. The suite covers purchase requests through order issuance, supplier comparison, policy citations, mobile navigation, and administrator access. |
-| Browser tests | Live OpenAI mode against Docker Compose | The same 6 tests passed using the configured OpenAI model. The manual browser check also verified that an admin could approve the buyer's run and that the buyer could prepare the order. |
+| Browser tests | Live OpenAI mode against Docker Compose | The same 6 tests passed using the configured OpenAI model. In the manual check, the admin was blocked from approving their own run and could approve the buyer's run. After approval, the admin was blocked from preparing the order, and the buyer could prepare it. |
 | AI evaluation (offline) | `AI_MODE=demo` | 24 of 24 scenarios passed. Demo mode uses the fixture parser and hashed embeddings, so token and cost values are zero by design. |
 | AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 5, 2026, 25 of 25 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. The run recorded 15,118 tokens at an estimated $0.00277516. |
 
