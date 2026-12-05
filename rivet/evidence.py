@@ -13,7 +13,7 @@ from pypdf import PdfReader
 from . import config
 from .ai import AIError, Trace, embedding_space, vector_literal
 from .db import jsonb
-from .models import QuoteData
+from .models import QuoteData, price
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_CHARS = 30_000
@@ -115,6 +115,10 @@ TERM_LABELS = {
 }
 NUMBER_IN_SOURCE = re.compile(r"(?<![\w.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\w|\.\d)")
 NUMERIC_VALUE = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+QUOTED_TOTAL = re.compile(
+    rf"(?im)^[ \t]*(?:grand total|quotation total|landed total|total payable|total due)[ \t]*[:=]?[ \t]*"
+    rf"(?:USD[ \t]*|\$[ \t]*)?{NUMERIC_VALUE}(?:[ \t]*USD)?[ \t]*\.?[ \t]*$"
+)
 TABLE_HEADERS = {
     "sku": "sku", "item code": "sku", "part number": "sku",
     "item": "name", "product": "name", "description": "name", "product name": "name", "item name": "name",
@@ -282,6 +286,10 @@ def extract_quote(pages, trace: Trace):
         })
     except (ValidationError, ValueError):
         return None, [*alerts, "The extracted quotation did not pass the pricing schema."]
+    totals = QUOTED_TOTAL.findall(text)
+    calculated = Decimal(price(data)["total"])
+    if any(Decimal(total.replace(",", "")) != calculated for total in totals):
+        return None, [*alerts, "The quoted grand total differs from the calculated total. Confirm the charges."]
     return data, alerts
 
 

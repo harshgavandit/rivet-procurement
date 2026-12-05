@@ -138,3 +138,13 @@ def test_markdown_headers_control_quantity_and_prices():
     assert (quote.items[0].quantity, quote.items[0].unit_price) == (4, Decimal("125.00"))
     quote, alerts = extract_quote([evidence.replace("$125.00", "unknown")], Trace())
     assert quote is None and alerts
+
+
+def test_explicit_grand_total_matches_calculated_charges():
+    lines = quotation_text(ITEM, unit="31.20", shipping="12.50")
+    correct, alerts = extract_quote([lines + "\nGrand total: USD 147.60."], Trace())
+    assert correct and not alerts
+    bad, alerts = extract_quote([lines + "\nGrand total: USD 947.60."], Trace())
+    assert bad is None and any("grand total differs" in alert for alert in alerts)
+    ordinary, alerts = extract_quote([lines + "\nLine total: USD 124.80."], Trace())
+    assert ordinary and not alerts
