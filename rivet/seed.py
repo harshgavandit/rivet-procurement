@@ -7,6 +7,7 @@ from decimal import Decimal
 from .ai import AIError, Trace
 from .db import connection, jsonb, set_scope
 from .evidence import index_document, store_document
+from .knowledge_maintenance import refresh_policy_index
 from .models import QuoteData, money, price
 from .security import password_hash
 from .workflow import STAGES, compare, queue, quotes_for, verify
@@ -244,11 +245,14 @@ def seed():
             """insert into users(email,name,password_hash,role) values(%s,%s,%s,'super_admin')
                on conflict(email) do nothing""", ("platform@rivet.example", "Piper Reid", hashed),
         )
+    return refresh_policy_index()
 
 
 if __name__ == "__main__":
     try:
-        seed()
+        refreshed = seed()
     except AIError as error:
         raise SystemExit(f"Seeding paused: {error.code}. Check provider access and retry.") from None
     print("Seed complete: 3 organizations, 22 users, 36 suppliers, 66 requests, 84 quotations, 12 knowledge documents, 21 orders.")
+    if refreshed:
+        print(f"Refreshed search entries for {refreshed} existing knowledge documents.")
