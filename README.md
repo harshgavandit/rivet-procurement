@@ -30,15 +30,15 @@ Choose a demo account on the sign-in screen or enter an email below. For manual 
 
 The same email can belong to different organizations. Each organization has its own account, password, and role. API sign-ins for tenant users include the workspace slug in the `organization` field.
 
-| Role | Email | What to try |
-| --- | --- | --- |
-| Employee | `employee@meridian.example` | Draft and submit a request |
-| Procurement Manager | `buyer@meridian.example` | Upload quotes, run analysis, and issue an approved order |
-| Approver | `reviewer@meridian.example` | Approve, reject, or return a request with a comment |
-| Organization Admin | `admin@meridian.example` | Manage members, comparison weights, and purchasing rules |
-| Super Admin | `platform@rivet.example` | Create organizations and their first admin accounts |
-
-Use `buyer@keystone.example` or `buyer@larkspur.example` to explore another organization's workspace with the same password.
+| Role | Email | Organization slug | What to try |
+| --- | --- | --- | --- |
+| Employee | `employee@meridian.example` | `meridian` | Draft and submit a request |
+| Procurement Manager | `buyer@meridian.example` | `meridian` | Upload quotes, run analysis, and issue an approved order |
+| Approver | `reviewer@meridian.example` | `meridian` | Approve, reject, or return a request with a comment |
+| Organization Admin | `admin@meridian.example` | `meridian` | Manage members, comparison weights, and purchasing rules |
+| Keystone Manager | `buyer@keystone.example` | `keystone` | Explore Keystone's workspace |
+| Larkspur Manager | `buyer@larkspur.example` | `larkspur` | Explore Larkspur's workspace |
+| Super Admin | `platform@rivet.example` | Leave blank | Create organizations and their first admin accounts |
 
 ## Try the demo
 
@@ -89,10 +89,10 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 
 | Check | Where it runs | Result |
 | --- | --- | --- |
-| Python and PostgreSQL tests | Demo mode with a dedicated database | 56 passed. Coverage includes tenant sign-in and roles, quotation evidence and conflicting prices, approvals, order replacement, duplicate confirmations, and recovery. |
+| Python and PostgreSQL tests | Demo mode with a dedicated database | 77 passed. Coverage includes tenant sign-in and roles, ordinary quote details, competing amounts, approvals, order replacement, duplicate confirmations, and recovery. |
 | Browser tests | Demo mode against Docker Compose | 6 passed. The suite follows a request through first issuance, cancellation, fresh approval, and replacement. It also covers supplier comparison, policy citations, mobile navigation, and administrator access. |
 | Browser tests | Live OpenAI mode against Docker Compose | The same 6 tests passed using the configured OpenAI model. In a separate manual check, the admin could approve the buyer's run but was blocked from approving their own run and from preparing the order they had approved. The buyer could prepare it. |
 | AI evaluation (offline) | `AI_MODE=demo` | 25 of 25 scenarios passed. Demo mode uses the fixture parser and hashed embeddings, so token and cost values are zero by design. |
-| AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 6, 2026, 26 of 26 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. The run recorded 14,050 tokens at an estimated $0.00270180. The competing-price scenario stopped before a model call. |
+| AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 6, 2026, 26 of 26 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. The run recorded 13,846 tokens at an estimated $0.00259716. The competing-price scenario stopped before a model call. |
 
 See the [evaluation report](evaluation/RESULTS.md), [test commands](docs/TESTING.md), and [GitHub Actions runs](https://github.com/harshgavandit/rivet-procurement/actions).

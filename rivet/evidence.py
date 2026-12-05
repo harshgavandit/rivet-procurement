@@ -144,9 +144,15 @@ PROSE_TERMS = {
 }
 COMMERCIAL_LANGUAGE = re.compile(
     r"\b(?:price|pricing|cost|tax|VAT|GST|freight|shipping|delivery|lead time|payment|net|payable|total|"
-    r"discount|surcharge|rate|per (?:unit|piece)|each|USD|dollars?)\b", re.I,
+    r"discount|surcharge|rate|per (?:unit|piece)|each|USD|INR|EUR|GBP|dollars?|rupees?|euros?)\b", re.I,
 )
-NON_PRICE_DURATION = re.compile(r"\b\d+\s+(?:calendar\s+)?(?:hours?|days?|months?|years?)\b", re.I)
+# Decimal or comma-grouped figures read as money wherever they appear. Plain integers
+# (dates, references, phone numbers, warranty months) only count beside commercial wording.
+MONEY_FIGURE = re.compile(r"(?<![\w.])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+)(?!\d|\.\d)")
+VALUE_CHANGE = re.compile(
+    r"\b(?:free|waiv(?:e|ed|er)|discount(?:ed)?|surcharge|rebate|instead of|revised|corrected|actual (?:price|cost|total))\b", re.I,
+)
+CONTACT_LABEL = re.compile(r"\b(?:shipping|delivery|billing|payment)\s+(?:address|contact|phone)\b", re.I)
 TABLE_HEADERS = {
     "sku": "sku", "item code": "sku", "part number": "sku",
     "item": "name", "product": "name", "description": "name", "product name": "name", "item name": "name",
@@ -189,6 +195,7 @@ def normalize_value(key, value):
 def quote_rows(text):
     lines = []
     columns = None
+    headings = []
     malformed = False
     for raw in text.splitlines():
         row = raw.strip()
@@ -200,7 +207,7 @@ def quote_rows(text):
         if {"sku", "name", "quantity", "unit_price"}.issubset(labels):
             recognized = [label for label in labels if label]
             malformed |= len(recognized) != len(set(recognized))
-            columns = labels
+            columns, headings = labels, cells
             continue
         if columns is not None:
             if all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells):
@@ -214,7 +221,8 @@ def quote_rows(text):
                     or not quantity.isascii() or not quantity.isdigit() or price is None):
                 malformed = True
                 continue
-            if any(label is None and unclassified_claim(cell) for label, cell in zip(columns, cells)):
+            if any(label is None and cell and unclassified_claim(f"{heading}: {cell}")
+                   for label, heading, cell in zip(columns, headings, cells, strict=True)):
                 malformed = True
                 continue
             if "line_total" in values:
@@ -243,10 +251,13 @@ def literal_quote(text):
 
 
 def unclassified_claim(fragment, *, include_labels=True):
-    without_duration = NON_PRICE_DURATION.sub("", fragment)
-    return (bool(NUMBER_IN_SOURCE.search(without_duration))
-            or any(category(char) == "Sc" for char in fragment)
-            or (include_labels and bool(COMMERCIAL_LANGUAGE.search(fragment))))
+    """Whether text outside the recognized layout could compete with a commercial value."""
+    if (any(category(char) == "Sc" for char in fragment) or MONEY_FIGURE.search(fragment)
+            or VALUE_CHANGE.search(fragment)):
+        return True
+    return bool(NUMBER_IN_SOURCE.search(fragment)) and (
+        not include_labels or bool(COMMERCIAL_LANGUAGE.search(CONTACT_LABEL.sub("", fragment)))
+    )
 
 
 def quote_fragments(line):
