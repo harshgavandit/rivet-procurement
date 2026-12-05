@@ -26,7 +26,9 @@ The app works with the built-in demo data when the API key is blank. For live do
 
 ## Test logins
 
-Choose a demo account on the sign-in screen or enter an email below. All seeded accounts use the synthetic password `Rivet-demo-2026!`.
+Choose a demo account on the sign-in screen or enter an email below. For manual sign-in, enter the organization slug `meridian`, `keystone`, or `larkspur`. Leave it blank for the Super Admin account. All seeded accounts use the synthetic password `Rivet-demo-2026!`.
+
+The same email can belong to different organizations. Each organization has its own account, password, and role. API sign-ins for tenant users include the workspace slug in the `organization` field.
 
 | Role | Email | What to try |
 | --- | --- | --- |
@@ -45,6 +47,8 @@ Use `buyer@keystone.example` or `buyer@larkspur.example` to explore another orga
 3. Sign in as **Approver**, open the same request, and select **Record review decision**. Approve an eligible quote after checking any cited requirements. You can send a quote back to the buyer or return the request to its author for edits.
 4. Sign in as **Procurement Manager**. Select **Prepare purchase order**, then confirm issuance. The order shows the quote revision, prices, review history, and policy references.
 5. Open **Knowledge base** and ask “What is the minimum payment term?” Follow the citation to the source. Open **AI operations** to see model usage, latency, and estimated cost.
+
+Cancelling a purchase order returns the request to its author as a draft. The original order stays in the request's history. A replacement goes through submission, comparison, approval, and buyer confirmation again.
 
 The seed includes 3 organizations, 22 users, 36 suppliers, 66 requests, 84 quotations, 12 knowledge documents, and 21 purchase orders. Try your own uploads with the [sample PDF, TXT, and Markdown files](sample-data/).
 
@@ -69,7 +73,7 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 | One PostgreSQL database | It holds the records, policy search, and saved job progress. Row-level security on every tenant table means a missing `WHERE org_id` cannot leak data between organizations. |
 | A small durable job runner | Four fixed steps with row locks, leases, and saved results per step. A buyer can resume from the failed step, and the history shows each attempt. |
 | AI reads, code decides | The model extracts terms, finds policy passages, and picks read-only tools. Application code calculates prices, applies the rules, and ranks quotes, so reviewers can reproduce every number. |
-| Evidence before trust | Every extracted value and every policy citation must match the source text exactly. In live mode the model also reads each quote alongside a deterministic parser, and any disagreement sends the quote to a person. |
+| Evidence before trust | Rivet first checks the source for explicit commercial terms and competing amounts. In live mode, the model reads only the supported evidence passages. An uncertain layout, conflicting amount, or disagreement goes to a buyer for correction before the quote can be ranked. |
 | Separate duties | The approver cannot be the author or the buyer who ran the analysis. The buyer who issues the order cannot be the approver. This also applies to organization admins, who hold both buyer and reviewer permissions. |
 
 **What we skipped, and why**
@@ -85,10 +89,10 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 
 | Check | Where it runs | Result |
 | --- | --- | --- |
-| Python and PostgreSQL tests | Demo mode with a dedicated database | 44 passed. They cover tenant isolation, role permissions, separation of duties, agreement between the AI reader and the parser, prices, approval, duplicate confirmations, workflow recovery, and session cleanup. |
-| Browser tests | Demo mode against Docker Compose | 6 passed. The suite covers purchase requests through order issuance, supplier comparison, policy citations, mobile navigation, and administrator access. |
-| Browser tests | Live OpenAI mode against Docker Compose | The same 6 tests passed using the configured OpenAI model. In the manual check, the admin was blocked from approving their own run and could approve the buyer's run. After approval, the admin was blocked from preparing the order, and the buyer could prepare it. |
-| AI evaluation (offline) | `AI_MODE=demo` | 24 of 24 scenarios passed. Demo mode uses the fixture parser and hashed embeddings, so token and cost values are zero by design. |
-| AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 5, 2026, 25 of 25 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. The run recorded 15,118 tokens at an estimated $0.00277516. |
+| Python and PostgreSQL tests | Demo mode with a dedicated database | 56 passed. Coverage includes tenant sign-in and roles, quotation evidence and conflicting prices, approvals, order replacement, duplicate confirmations, and recovery. |
+| Browser tests | Demo mode against Docker Compose | 6 passed. The suite follows a request through first issuance, cancellation, fresh approval, and replacement. It also covers supplier comparison, policy citations, mobile navigation, and administrator access. |
+| Browser tests | Live OpenAI mode against Docker Compose | The same 6 tests passed using the configured OpenAI model. In a separate manual check, the admin could approve the buyer's run but was blocked from approving their own run and from preparing the order they had approved. The buyer could prepare it. |
+| AI evaluation (offline) | `AI_MODE=demo` | 25 of 25 scenarios passed. Demo mode uses the fixture parser and hashed embeddings, so token and cost values are zero by design. |
+| AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 6, 2026, 26 of 26 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. The run recorded 14,050 tokens at an estimated $0.00270180. The competing-price scenario stopped before a model call. |
 
 See the [evaluation report](evaluation/RESULTS.md), [test commands](docs/TESTING.md), and [GitHub Actions runs](https://github.com/harshgavandit/rivet-procurement/actions).
