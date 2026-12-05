@@ -1,0 +1,71 @@
+name: rivet
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: rivet
+      POSTGRES_PASSWORD: rivet-local
+      POSTGRES_DB: rivet
+    ports:
+      - "127.0.0.1:${RIVET_DB_PORT:-55438}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rivet -d rivet"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  bootstrap:
+    build: .
+    command: ["sh", "-c", "python -m rivet.db && python -m rivet.seed"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
+      BOOTSTRAP_DATABASE_URL: postgresql://rivet:rivet-local@db:5432/rivet
+      APP_DB_PASSWORD: rivet-app-local
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  worker:
+    build: .
+    command: ["python", "-m", "rivet.workflow"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${RIVET_WEB_PORT:-8188}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db-data:
