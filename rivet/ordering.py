@@ -62,8 +62,12 @@ def review(db, user, request_id, body: Review):
     request_status, workflow_status = {
         "approve": ("approved", "completed"), "reject": ("rejected", "rejected"),
         "request_changes": ("submitted", "superseded"),
+        "return_to_draft": ("draft", "superseded"),
     }[body.action]
-    db.execute("update requests set status=%s,updated_at=now() where id=%s", (request_status, request_id))
+    db.execute(
+        """update requests set status=%s,submitted_at=case when %s='draft' then null else submitted_at end,
+           updated_at=now() where id=%s""", (request_status, request_status, request_id),
+    )
     db.execute("update workflows set status=%s,finished_at=now() where id=%s", (workflow_status, work["id"]))
     db.execute(
         """update stages set status=%s,result=%s,started_at=coalesce(started_at,now()),finished_at=now()

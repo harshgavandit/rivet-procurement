@@ -105,7 +105,7 @@ class Correction(Payload):
 
 
 class Review(Payload):
-    action: Literal["approve", "reject", "comment", "request_changes"]
+    action: Literal["approve", "reject", "comment", "request_changes", "return_to_draft"]
     comment: Comment
     quote_id: UUID | None = None
 

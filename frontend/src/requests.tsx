@@ -254,7 +254,9 @@ export function RequestDetail({ user }: { user: User }) {
       }), 'Review decision recorded.'))}>
         <Field label="Decision"><select value={action} onChange={(event) => setAction(event.target.value)}>
           {row.owner_id !== user.id && <>
-            <option value="approve" disabled={!best}>Approve selected quote</option><option value="request_changes">Request changes</option><option value="reject">Reject request</option>
+            <option value="approve" disabled={!best}>Approve selected quote</option><option value="request_changes">Request quote changes</option>
+            <option value="return_to_draft">Return request to author</option>
+            <option value="reject">Reject request</option>
           </>}<option value="comment">Comment only</option>
         </select></Field>
         {action === 'approve' && <Field label="Quotation to approve"><select name="quote_id" defaultValue={best?.quote_id} required>

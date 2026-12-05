@@ -274,3 +274,39 @@ def test_request_upload_size_and_foreign_tenant_header(client, roles):
     large = client.post(path + "/documents", headers=employee,
                         files={"file": ("large.txt", b"x" * (3 * 1024 * 1024 + 1))})
     assert large.status_code == 413
+
+
+def test_reviewer_returns_request_to_author_for_revision(client, roles):
+    employee, _ = roles["employee"]
+    buyer, _ = roles["buyer"]
+    approver, _ = roles["approver"]
+    request = make_request(client, employee)
+    path = f"/api/requests/{request['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    suppliers = client.get("/api/suppliers", headers=buyer).json()
+    for supplier in suppliers[:2]:
+        response = upload(client, buyer, request["id"], supplier["id"], "review.txt", quotation_text(ITEM))
+        assert response.status_code == 201
+    original = client.post(path + "/run", headers=buyer).json()
+    for _ in range(3):
+        assert tick(request["org_id"])
+    response = client.post(path + "/review", headers=approver, json={
+        "action": "return_to_draft", "comment": "Increase the requested quantity.",
+    })
+    assert response.json()["status"] == "draft"
+    edited = {
+        **{key: request[key] for key in ("title", "department", "priority", "budget", "delivery_date")},
+        "items": [{**ITEM, "quantity": ITEM["quantity"] + 1}],
+    }
+    assert client.patch(path, json=edited, headers=buyer).status_code == 409
+    assert client.patch(path, json=edited, headers=employee).status_code == 200
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    new = client.post(path + "/run", headers=buyer).json()
+    assert new["id"] != original["id"]
+    for _ in range(3):
+        assert tick(request["org_id"])
+    detail = client.get(path, headers=employee).json()
+    assert detail["status"] == "pending_approval"
+    assert detail["workflow"]["stages"][2]["result"]["recommended_quote_id"] is None
+    assert any(entry["action"] == "return_to_draft" for entry in detail["history"])
+    assert client.get(f"/api/workflows/{original['id']}", headers=buyer).json()["status"] == "superseded"
