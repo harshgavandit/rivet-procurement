@@ -4,7 +4,7 @@ Rivet helps procurement teams turn purchase requests and supplier quotes into ap
 
 ## Video walkthrough
 
-The seven-minute walkthrough shows a request from draft to purchase order, including the quote that tries to sway the recommendation. The final chapters show policy citations, AI usage, and the design decisions behind the app. The MP4 includes narration, English captions, and chapter markers. [Watch or download the walkthrough](docs/rivet-procurement-demo.mp4).
+The eight-minute walkthrough follows a request from draft to purchase order in live OpenAI mode. It shows organization sign-in, quote processing (including a quote that tries to sway the recommendation and one with a competing price), the saved workflow stages, supplier scoring, separation of duties during approval and issuance, order cancellation, cited policy answers, AI usage and cost, and the architecture decisions. It explains how to request a replacement after cancellation. The MP4 includes chapter markers, English captions, and an AI-generated voice reading the [narration script](docs/demo-script.md). [Watch or download the walkthrough](docs/rivet-procurement-demo.mp4).
 
 ## Run locally
 
