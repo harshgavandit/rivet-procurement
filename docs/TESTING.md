@@ -1,0 +1,45 @@
+# Run the checks
+
+The tests use fictional records. The demo-mode tests need no OpenAI key. The live evaluation uses your configured key and records estimated API costs.
+
+## Browser tests
+
+Start the app with Docker Compose. From the `frontend` directory, run:
+
+```powershell
+npm ci
+npx playwright install chromium
+npm run build
+npm run test:e2e
+```
+
+The browser tests run against [the local app](http://127.0.0.1:8188). They create synthetic requests and knowledge documents while exercising the visible workflow. Set `RIVET_BROWSER_URL` to point at a different local app instance.
+
+## Backend tests
+
+Install Python 3.14. Run the suite against a separate PostgreSQL database so the tests can create and update records without changing the demo workspace.
+
+```powershell
+docker compose exec db createdb -U rivet rivet_test
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+$env:AI_MODE = 'demo'
+$env:RIVET_RUN_POSTGRES_TESTS = '1'
+$env:DATABASE_URL = 'postgresql://rivet_app:rivet-app-local@127.0.0.1:55438/rivet_test'
+$env:BOOTSTRAP_DATABASE_URL = 'postgresql://rivet:rivet-local@127.0.0.1:55438/rivet_test'
+.\.venv\Scripts\python -m pytest -q
+```
+
+## Live AI evaluation
+
+Use the same virtual environment and keep your OpenAI key and model in the local `.env`. Run these commands from the project root:
+
+```powershell
+docker compose exec db createdb -U rivet rivet_eval
+$env:AI_MODE = 'openai'
+$env:DATABASE_URL = 'postgresql://rivet_app:rivet-app-local@127.0.0.1:55438/rivet_eval'
+$env:BOOTSTRAP_DATABASE_URL = 'postgresql://rivet:rivet-local@127.0.0.1:55438/rivet_eval'
+.\.venv\Scripts\python -m evaluation.run
+```
+
+The run writes [a readable report](../evaluation/RESULTS.md) and [machine-readable results](../evaluation/results.json). Add `--output <directory>` to keep an earlier report. If you configured a different database port, update the two database URLs in the commands.

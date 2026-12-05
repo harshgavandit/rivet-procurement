@@ -1,36 +1,67 @@
-# Engineering notes
+# How Rivet works
 
-## A decision you can reconstruct
+## From request to purchase order
+
+```mermaid
+flowchart LR
+    A["Employee submits request"] --> B["Buyer uploads quotes"]
+    B --> C["Rivet reads, compares and checks policy"]
+    C --> D{"Approver reviews evidence"}
+    D --> E["Record rejection or ask for changes"]
+    D --> F["Approve a quote"]
+    F --> G["Buyer confirms purchase order"]
+```
+
+The request and order have separate sign-offs. A reviewer approves the supplier and quote revision. A buyer confirms the purchase order against that approved revision.
+
+## System diagram
 
 ```mermaid
 flowchart TB
-    EMP["Employee submits request"] --> API["FastAPI · session, role and tenant checks"]
-    BUY["Buyer uploads PDF, TXT or Markdown quotes"] --> API
-    ADM["Admin uploads policies and guidelines"] --> API
-    API -->|"Page text → chunks → embeddings"| DB[("PostgreSQL + pgvector<br/>Tenant RLS, document pages and workflow state")]
-    API -->|"Queue transaction"| WORK["PostgreSQL worker<br/>Leases, checkpoints, retries and attempt history"]
-    WORK --> EXT["Document extraction agent<br/>OpenAI structured output + source checks"]
-    EXT --> CMP["Supplier comparison agent<br/>Decimal landed price + configurable scoring"]
-    CMP --> POL["Policy verification agent<br/>Deterministic controls + cited evidence"]
-    POL <-->|"Tenant-filtered vector + keyword retrieval"| DB
-    POL --> HUMAN{"Independent human decision"}
-    HUMAN -->|"Changes and reviewer comment"| BUY
-    HUMAN -->|"Reject"| END["Record rejection"]
-    HUMAN -->|"Approve eligible revision"| SNAP["Freeze quote, pricing and policy evidence"]
-    SNAP --> CONFIRM["Buyer confirms proposal"]
-    CONFIRM --> PO["Issue an idempotent purchase order"]
-    API --> TOOL["OpenAI function selection<br/>Server validates arguments and role"]
-    TOOL -->|"Authorized supplier lookup"| DB
-    TOOL -->|"Policy search"| DB
-    TOOL -->|"Read approved draft preview"| SNAP
-    EXT --> TRACE["AI traces<br/>Latency, model, tokens, cost and error code"]
-    POL --> TRACE
-    TOOL --> TRACE
+    UI["React workspace<br/>Requisitions, quotations, policies and reviews"]
+    API["FastAPI<br/>Checks identity, role and organization"]
+    UI --> API
+
+    subgraph WORKFLOW["Saved workflow steps"]
+        direction TB
+        WORK["Background worker<br/>Saves progress and retries failed steps"]
+        EXT["Document extraction agent<br/>OpenAI structured output and source checks"]
+        CMP["Supplier comparison agent<br/>Total price and supplier scores"]
+        POL["Policy verification agent<br/>Purchasing rules and source links"]
+        WORK --> EXT --> CMP --> POL
+    end
+
+    subgraph SOURCES["Organization data and tools"]
+        direction TB
+        INDEX["Knowledge indexing<br/>Break documents into searchable passages"]
+        SEARCH["Policy search<br/>Search within one organization"]
+        TOOL["OpenAI function selection<br/>Supplier lookup, policy search and order preview"]
+        DB[("PostgreSQL + pgvector<br/>Organization records, documents and search")]
+        INDEX --> DB
+        SEARCH --> DB
+        TOOL --> DB
+    end
+
+    subgraph APPROVAL["Human approval and issuance"]
+        direction TB
+        HUMAN{"Independent human decision"}
+        NO["Record rejection or request corrections"]
+        SNAP["Save approved quote, prices and source links"]
+        CONFIRM["Buyer confirmation<br/>Issue one purchase order"]
+        HUMAN --> NO
+        HUMAN --> SNAP --> CONFIRM
+    end
+
+    API --> WORK
+    API --> INDEX
+    API --> TOOL
+    POL --> SEARCH
+    POL --> HUMAN
 ```
 
-The request moves through draft, submitted, in review, pending approval, and a recorded decision. The worker state is persisted alongside the request lifecycle. A run snapshots its settings and records stage outputs and attempts. A failed policy call resumes at that stage. When a reviewer requests changes, the old execution and decisions stay available. The next run can reuse previously validated quotations and apply corrections from the new revision.
+Each run saves the rules it used, the result of each step, and any failed attempts. If the policy step fails, the buyer can retry it while keeping the earlier extraction and comparison. If a reviewer requests changes, the earlier run and comments remain available. The next run can reuse validated quotes and apply the new corrections.
 
-Workers claim jobs with `FOR UPDATE OF requests SKIP LOCKED`. The request row is the common lock for worker commits, review decisions, and order issuance. A lease expires after three minutes. The attempt number is checked before committing results, so a delayed worker cannot commit an obsolete attempt. Timed out or rate-limited provider calls get two automatic retries with exponential delays. Application or permanent provider errors enter a failed state with a generic error category. The buyer can resume from the failed stage. Changes to quotation data, stage outputs and order creation are transactionally committed.
+The worker uses PostgreSQL row locks so two workers cannot take the same job. It has three minutes to pick up a claimed job before another worker can recover it. Timeouts and provider rate limits get up to two automatic retries. A buyer can resume a failed job using the latest saved step. PostgreSQL commits quote changes and step results together.
 
 ## Ranking and money
 
@@ -55,11 +86,11 @@ Adding one unit keeps same-day and zero-cost offers well-defined. The score uses
 | Wrong organization | The authenticated session assigns the tenant context. Tenant SQL uses declared foreign keys, transaction-local scope, and forced row-level security. Employees see their own request records and associated workflow executions. Platform administrators provision workspaces without reading tenant purchasing data. |
 | Injected instructions in a quote | Files enter the system as data. Clearly instruction-like lines are flagged and excluded from model inputs. Provider calls use structured extraction without tools. Commercial facts must be supported by literal evidence. Review is mandatory and deterministic controls decide eligibility and ranking. |
 | Unfounded policy answer | The provider selects exact passages using request-local source numbers. The server checks every number against the retrieval result and every excerpt against the stored chunk. Links resolve to a tenant-guarded source viewer. The review result presents organizational rule settings and retrieved reading evidence. Policy documents do not silently alter the enforced settings. |
-| Tool impersonation | Credentials and scope are resolved on the server before dispatch. Pydantic schemas reject unknown arguments. The registry offers three read operations. A buyer-only authenticated endpoint prepares a proposal and a separate confirmation endpoint issues the approved order. |
-| Repeated or concurrent generation | A unique request constraint prevents multiple orders. Transactional confirmation checks proposal ownership and expiry, records the order, and returns the previously created ID on a replay. |
+| Unapproved tool actions | The server checks the user's role and the tool inputs. The assistant can look up a supplier, search policies, or read an approved draft preview. The buyer uses a separate confirmation button to issue an order. |
+| Two confirmations for one request | PostgreSQL allows one order per request. Repeating the same valid confirmation returns the order already issued. |
 | Sensitive diagnostics | The AI log contains the operation, provider, model, timing, token usage, estimated price, and sanitized error code. Uploaded text and prompts are omitted from operational traces. |
 
-Prompt matching is a signal for review. Document layouts can remain ambiguous even when a string appears in the source. Constrained operations, data-plane permission checks, deterministic eligibility, and independent review provide the decision boundaries.
+The highlighted instruction warning helps reviewers spot suspicious text. The worker applies the same pricing and policy rules to every offer. A reviewer can inspect the source and request a correction if a document is ambiguous.
 
 ## Tradeoffs for the assessment
 
