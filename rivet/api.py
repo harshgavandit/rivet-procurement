@@ -399,6 +399,13 @@ class SupplierComparison(Payload):
     ids: Annotated[list[UUID], Field(min_length=2, max_length=8)]
 
 
+@app.get("/api/suppliers/categories")
+def supplier_categories(user: User):
+    require(user, BUYERS | {"approver"})
+    with connection(user["org_id"]) as db:
+        return [row["category"] for row in db.execute("select distinct category from suppliers order by category")]
+
+
 @app.post("/api/suppliers/compare")
 def compare_suppliers(body: SupplierComparison, user: User):
     require(user, BUYERS | {"approver"})

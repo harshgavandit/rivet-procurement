@@ -61,7 +61,7 @@ function Spend({ metrics }: { metrics: Metrics }) {
 function AIPulse({ metrics, role }: { metrics: Metrics; role: string }) {
   return <Panel className="ai-panel">
     <div className="ai-heading"><span className="ai-mark"><Sparkles size={19} /></span>
-      <span className="provider"><i />{metrics.ai_mode === 'openai' ? 'OpenAI connected' : 'Demo mode'}</span></div>
+      <span className="provider"><i />{metrics.ai_mode === 'openai' ? 'OpenAI mode' : 'Demo mode'}</span></div>
     <h2>AI operations</h2>
     <p className="ai-description">Usage across your procurement workspace</p>
     <div className="ai-stats">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FormEvent, type ReactNode } from 'react'
+import { Children, cloneElement, isValidElement, useEffect, useId, useRef, type FormEvent, type ReactElement, type ReactNode } from 'react'
 import { AlertCircle, ArrowUpRight, Box, Check, CircleHelp, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { Citation, DocumentRecord, Scalar } from './types'
@@ -10,7 +10,10 @@ export const currency = (n: Scalar, cents = false) => new Intl.NumberFormat('en-
   style: 'currency', currency: 'USD', maximumFractionDigits: cents ? 2 : 0, minimumFractionDigits: cents ? 2 : 0,
 }).format(Number(n))
 export const number = (n: Scalar) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(Number(n))
-export const usdCost = (n: Scalar) => `$${Number(n).toFixed(Number(n) >= 1 ? 2 : 5)}`
+export const usdCost = (n: Scalar) => {
+  const value = Number(n)
+  return `$${value.toFixed(value === 0 || value >= 1 ? 2 : 8)}`
+}
 export const duration = (n: Scalar) => Number(n) >= 1000 ? `${(Number(n) / 1000).toFixed(1)} s` : `${number(n)} ms`
 export const dateLabel = (date: string, year = false) => new Date(date.length === 10 ? `${date}T00:00:00` : date)
   .toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
@@ -49,7 +52,11 @@ export function LinkButton({ to, children }: { to: string; children: ReactNode }
   return <Link to={to} className="text-link">{children}<ArrowUpRight size={15} /></Link>
 }
 export function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
-  return <label className={`field ${className}`}><span>{label}</span>{children}</label>
+  const id = useId()
+  return <div className={`field ${className}`}><label htmlFor={id}>{label}</label>
+    {Children.map(children, (child) => isValidElement(child) && ['input', 'select', 'textarea'].includes(String(child.type))
+      ? cloneElement(child as ReactElement<{ id?: string }>, { id }) : child)}
+  </div>
 }
 export function Modal({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)

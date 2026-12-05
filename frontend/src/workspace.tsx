@@ -34,6 +34,7 @@ export function Suppliers({ user }: { user: User }) {
   const [detailId, setDetailId] = useState<string | null>(null)
   const [page, setPage] = useState(0)
   const result = useResource<Supplier[]>(`/suppliers?q=${encodeURIComponent(query)}&category=${encodeURIComponent(category)}${active ? `&active=${active}` : ''}&limit=12&offset=${page * 12}`)
+  const directoryCategories = useResource<string[]>('/suppliers/categories')
   const detail = useResource<Supplier>(detailId ? `/suppliers/${detailId}` : null)
   const action = useAction()
   const choose = (id: string) => setChecked(checked.includes(id) ? checked.filter((value) => value !== id) : [...checked, id])
@@ -49,7 +50,7 @@ export function Suppliers({ user }: { user: User }) {
           <button type="submit">Search</button>
         </form>
         <select aria-label="Supplier category" value={category} onChange={(event) => { setCategory(event.target.value); setPage(0) }}>
-          <option value="">All categories</option>{categories.map((value) => <option key={value}>{value}</option>)}
+          <option value="">All categories</option>{directoryCategories.data?.map((value) => <option key={value}>{value}</option>)}
         </select>
         <select aria-label="Supplier activity" value={active} onChange={(event) => { setActive(event.target.value); setPage(0) }}>
           <option value="">All suppliers</option><option value="true">Active</option><option value="false">Inactive</option>
@@ -92,7 +93,7 @@ export function Suppliers({ user }: { user: User }) {
       <SupplierForm row={edit === 'new' ? undefined : edit} busy={action.busy} onClose={() => setEdit(null)}
         onSave={(form) => action.run(async () => {
           await send(edit === 'new' ? '/suppliers' : `/suppliers/${edit.id}`, supplierPayload(form), edit === 'new' ? 'POST' : 'PATCH')
-          setEdit(null); result.reload(); detail.reload()
+          setEdit(null); result.reload(); detail.reload(); directoryCategories.reload()
         }, 'Supplier profile saved.')} />
     </Modal>}
     {comparison && <Modal title="Supplier comparison" onClose={() => setComparison(null)} wide>
@@ -398,7 +399,7 @@ function MemberFields({ prefix = '' }: { prefix?: string }) {
   return <>
     <Field label={prefix ? 'Administrator name' : 'Name'}><input name={`${prefix}name`} required maxLength={160} /></Field>
     <Field label={prefix ? 'Administrator email' : 'Email'}><input name={`${prefix}email`} type="email" required maxLength={160} /></Field>
-    <Field label="Temporary password"><input name={`${prefix}password`} type="password" required minLength={10} maxLength={150} autoComplete="new-password" /></Field>
+    <Field label="Password"><input name={`${prefix}password`} type="password" required minLength={10} maxLength={150} autoComplete="new-password" /></Field>
   </>
 }
 

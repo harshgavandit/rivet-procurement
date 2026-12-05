@@ -1,4 +1,5 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from rivet.ai import AIError
 from rivet.api import app
 from rivet.db import connection, migrate
 from rivet.seed import DEMO_PASSWORD, quotation_text, seed
-from rivet.workflow import run_stage, tick
+from rivet.workflow import claim, run_stage, tick
 from tests.fixtures import text_pdf
 
 pytestmark = [pytest.mark.postgres, pytest.mark.skipif(os.getenv("RIVET_RUN_POSTGRES_TESTS") != "1",
@@ -167,9 +168,11 @@ def test_workflow_retries_and_approval_gate_end_to_end(client, roles):
     assert proposed.status_code == 201
     route = f"/api/order-proposals/{proposed.json()['id']}/confirm"
     assert client.post(route, headers=approver).status_code == 403
-    final = client.post(route, headers=buyer)
-    assert final.status_code == 201, final.text
-    issued = final.json()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        confirmations = list(pool.map(lambda _: client.post(route, headers=buyer), range(2)))
+    assert all(response.status_code == 201 for response in confirmations)
+    issued = confirmations[0].json()
+    assert issued["id"] == confirmations[1].json()["id"]
     assert issued["snapshot"]["approval_history"][-1]["action"] == "approve"
     assert issued["snapshot"]["policy_references"]
     assert client.post(route, headers=buyer).json()["id"] == issued["id"]
@@ -205,3 +208,69 @@ def test_reviewer_returns_missing_quote_then_buyer_corrects(client, roles):
     assert len([item for item in detail["history"] if item["action"] == "quote_corrected"]) == 1
     assert client.post(root + "/review", headers=approver, json={"action": "reject", "comment": "Demand moved to next quarter."}).status_code == 200
     assert client.post(root + "/order-proposal", headers=admin).status_code == 409
+
+
+def test_concurrent_worker_claim_requires_one_lease_and_recovers_after_expiry(client, roles):
+    employee, _ = roles["employee"]
+    buyer, _ = roles["buyer"]
+    req = make_request(client, employee)
+    path = f"/api/requests/{req['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    suppliers = client.get("/api/suppliers", headers=buyer).json()
+    quote = upload(client, buyer, req["id"], suppliers[0]["id"], "claim.txt", quotation_text(ITEM))
+    assert quote.status_code == 201
+    work = client.post(path + "/run", headers=buyer).json()
+    org = req["org_id"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(claim, [org, org]))
+    assert sum(lease is not None for lease in claims) == 1
+    with connection(org) as db:
+        db.execute("update workflows set available_at=now()-interval '1 second' where id=%s", (work["id"],))
+    for _ in range(3):
+        assert tick(org)
+    resource = client.get(f"/api/workflows/{work['id']}", headers=buyer).json()
+    assert resource["status"] == "waiting_review"
+    stage = resource["stages"][0]
+    assert stage["attempts"] == 2
+    assert [attempt["status"] for attempt in stage["attempt_history"]] == ["abandoned", "succeeded"]
+
+
+def test_new_organizations_have_independent_sequences_and_supplier_categories(client, roles):
+    platform, _ = roles["super"]
+    namespaces = []
+    for _ in range(2):
+        slug = "test-" + uuid4().hex[:10]
+        email = f"admin@{slug}.example"
+        org = client.post("/api/platform/organizations", headers=platform, json={
+            "name": "Synthetic sequence test", "slug": slug,
+            "admin": {"name": "Test administrator", "email": email, "password": DEMO_PASSWORD, "role": "org_admin"},
+        })
+        assert org.status_code == 201, org.text
+        auth = client.post("/api/auth/login", json={"email": email, "password": DEMO_PASSWORD})
+        headers = {"Authorization": "Bearer " + auth.json()["token"]}
+        assert client.get("/api/suppliers/categories", headers=headers).json() == []
+        namespaces.append(headers)
+    first, second = namespaces
+    assert make_request(client, first)["number"] == 1
+    assert make_request(client, first)["number"] == 2
+    assert make_request(client, second)["number"] == 1
+    created = client.post("/api/suppliers", headers=first, json={
+        "name": "Synthetic pattern studio", "category": "Custom patterns", "email": "catalog@synthetic.example",
+        "contact": "Test contact", "products": ["Test product"], "on_time_pct": "95",
+        "rating": "4.5", "payment_days": 30, "active": True,
+    })
+    assert created.status_code == 201
+    assert client.get("/api/suppliers/categories", headers=first).json() == ["Custom patterns"]
+    assert client.get("/api/suppliers/categories", headers=second).json() == []
+
+
+def test_request_upload_size_and_foreign_tenant_header(client, roles):
+    employee, _ = roles["employee"]
+    foreign, foreign_user = roles["other"]
+    req = make_request(client, employee)
+    path = f"/api/requests/{req['id']}"
+    assert client.get(path, headers={**foreign, "X-Organization-ID": req["org_id"]}).status_code == 404
+    assert client.get(path, headers={**employee, "X-Organization-ID": foreign_user["org_id"]}).status_code == 200
+    large = client.post(path + "/documents", headers=employee,
+                        files={"file": ("large.txt", b"x" * (3 * 1024 * 1024 + 1))})
+    assert large.status_code == 413

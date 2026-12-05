@@ -1,10 +1,10 @@
 import json
 import re
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
 from time import perf_counter
 from typing import Literal
-from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -294,10 +294,11 @@ def cited_answer(question, sources, trace):
     if not sources:
         return {"answer": "I could not find relevant evidence in your organization’s knowledge base.", "citations": []}
     if config.LIVE:
+        passages = [{"ref": source["ref"], "excerpt": source["excerpt"]} for source in sources]
         model = trace.structured(
             "cited_answer", EXTRACTION_RULES + " Select up to four excerpts that directly answer the question. "
             "Each excerpt must be a literal contiguous substring. Return an empty array when unsupported.",
-            json.dumps({"question": question, "sources": sources}), CitationAnswer,
+            json.dumps({"question": question, "passages": passages}), CitationAnswer,
         )
         allowed = {source["ref"]: source for source in sources}
         citations = [{**allowed[item.ref], "excerpt": item.excerpt} for item in model.evidence[:4]
