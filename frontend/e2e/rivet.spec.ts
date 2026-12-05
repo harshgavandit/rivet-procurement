@@ -40,6 +40,17 @@ test('desktop dashboard, supplier comparison and cited policy source', async ({ 
   await expect(page.locator('.knowledge-answer')).toContainText('Net 15', { timeout: 35_000 })
   await page.locator('.knowledge-answer').getByRole('button', { name: /Commercial terms standard/ }).first().click()
   await expect(page.getByRole('dialog').getByText(/Minimum payment terms are Net 15 days/)).toBeVisible()
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+  await page.route('**/api/knowledge/ask', async (route) => {
+    const response = await route.fetch()
+    const answer = await response.json()
+    const policy = answer.citations.find((citation: { title: string }) => citation.title === 'Commercial terms standard')
+    await route.fulfill({ response, json: { ...answer, citations: [...answer.citations, { ...policy, ref: 99 }] } })
+  }, { times: 1 })
+  await page.getByRole('button', { name: 'Ask policies' }).click()
+  const policyLink = page.locator('.knowledge-answer').getByRole('button', { name: /Commercial terms standard/ })
+  await expect(policyLink).toHaveCount(1)
+  await expect(policyLink).toContainText('99')
   expect(failures).toEqual([])
 })
 

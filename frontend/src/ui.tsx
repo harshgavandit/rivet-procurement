@@ -71,9 +71,16 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
   </dialog>
 }
 export function CitationLinks({ citations, onOpen }: { citations: Citation[]; onOpen: (id: string, page: number) => void }) {
-  return citations.length ? <div className="citations">{citations.map((item, index) =>
-    <button className="citation" key={`${item.ref}-${index}`} onClick={() => onOpen(item.document_id, item.page)}>
-      <span>[{item.ref}]</span> {item.title} · p. {item.page} <ExternalLink size={12} />
+  const sources = new Map<string, { citation: Citation; refs: Set<number> }>()
+  for (const citation of citations) {
+    const key = `${citation.document_id}:${citation.page}`
+    const source = sources.get(key)
+    if (source) source.refs.add(citation.ref)
+    else sources.set(key, { citation, refs: new Set([citation.ref]) })
+  }
+  return sources.size ? <div className="citations">{[...sources].map(([key, { citation, refs }]) =>
+    <button className="citation" key={key} onClick={() => onOpen(citation.document_id, citation.page)}>
+      <span>[{[...refs].join(', ')}]</span> {citation.title} · p. {citation.page} <ExternalLink size={12} />
     </button>)}</div> : null
 }
 export function DocumentViewer({ id, initialPage, onClose }: { id: string; initialPage: number; onClose: () => void }) {
