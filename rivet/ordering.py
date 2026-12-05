@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
@@ -102,10 +102,34 @@ def preview_order(db, user, request_id):
     return {"requires_confirmation": True, "request_id": str(request_id), "approved": approval["snapshot"]}
 
 
+def check_issuable(db, approval):
+    snapshot = approval["snapshot"]
+    supplier = db.execute("select active from suppliers where id=%s for share", (snapshot["supplier_id"],)).fetchone()
+    if not supplier or not supplier["active"]:
+        raise HTTPException(409, "The approved supplier is inactive. Return the request to its author for a new review.")
+    delivery = date.fromisoformat(snapshot["request"]["delivery_date"])
+    earliest = datetime.now(timezone.utc).date() + timedelta(days=snapshot["quote"]["delivery_days"])
+    if earliest > delivery:
+        raise HTTPException(409, "The quote can no longer meet the approved delivery date. Return the request to its author.")
+
+
+def reopen_approved(db, user, request_id, comment):
+    request, approval = approval_for(db, user, request_id, lock=True)
+    if request["status"] != "approved":
+        raise HTTPException(409, "Only an approved request without an issued order can be returned")
+    decision = add_decision(db, user, request, "approval_returned", comment,
+                            snapshot={"previous_approval_id": str(approval["id"])})
+    db.execute(
+        "update requests set status='draft',submitted_at=null,updated_at=now() where id=%s", (request_id,),
+    )
+    return {"status": "draft", "decision_id": decision["id"]}
+
+
 def propose(db, user, request_id):
     request, approval = approval_for(db, user, request_id, lock=True)
     if request["status"] != "approved":
         raise HTTPException(409, "This request already has a purchase order")
+    check_issuable(db, approval)
     proposal = db.execute(
         """insert into tool_proposals(org_id,request_id,approval_id,actor_id)
            values(%s,%s,%s,%s) on conflict(org_id,approval_id) do update
@@ -128,6 +152,7 @@ def issue(db, user, proposal_id):
         raise HTTPException(409, "Prepare a fresh order proposal before confirming")
     if request["status"] != "approved":
         raise HTTPException(409, "This purchase order has already been issued")
+    check_issuable(db, approval)
     snapshot = approval["snapshot"]
     history = db.execute(
         "select author_name,action,comment,created_at from decisions where request_id=%s order by created_at",

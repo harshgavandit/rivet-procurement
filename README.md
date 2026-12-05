@@ -71,7 +71,7 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 
 | Check | Result |
 | --- | --- |
-| Python and PostgreSQL tests | 27 passed. They cover tenant access, role permissions, quote validation, prices, approval, duplicate confirmations, and recovery. |
+| Python and PostgreSQL tests | 28 passed. They cover tenant access, role permissions, quote validation, prices, approval, current delivery dates, duplicate confirmations, and recovery. |
 | Browser tests | 6 passed in demo mode and 6 passed with live OpenAI. They cover the full purchase flow, return-to-author edits, policy citations, supplier comparison, mobile navigation, and administrator access. |
 | Live AI evaluation | 25 scenarios passed, including the quote that tries to influence the recommendation and a purchase that needs an item-specific policy check. Each case records the expected result, what happened, latency, tokens, and estimated cost. |
 

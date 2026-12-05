@@ -63,6 +63,8 @@ Each run saves the rules it used, the result of each step, and any failed attemp
 
 The reviewer can return quotes to the buyer, or return the request to its author as a draft. The author can change items, budget, or delivery date and resubmit. A fresh comparison checks existing quotes against the updated request.
 
+Preparing or issuing an order checks that the supplier is active and the approved delivery date is still reachable. A buyer can return an approved request to the author before issuance. The earlier approval stays in the history, and issuing an order requires a fresh approval.
+
 The worker uses PostgreSQL row locks so two workers cannot take the same job. It has three minutes to pick up a claimed job before another worker can recover it. Timeouts and provider rate limits get up to two automatic retries. A buyer can resume a failed job using the latest saved step. PostgreSQL commits quote changes and step results together.
 
 ## Ranking and money

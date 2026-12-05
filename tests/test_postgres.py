@@ -378,3 +378,68 @@ def test_new_analysis_compares_delivery_from_today(client, roles):
     verdict = client.get(path, headers=buyer).json()["workflow"]["stages"][2]["result"]
     assert verdict["recommended_quote_id"] is None
     assert all(any("misses the requested delivery" in check for check in quote["checks"]) for quote in verdict["quotes"])
+
+
+def test_order_confirmation_requires_current_delivery_and_active_supplier(client, roles, monkeypatch):
+    from rivet import ordering
+
+    employee, _ = roles["employee"]
+    buyer, _ = roles["buyer"]
+    approver, _ = roles["approver"]
+    request = make_request(client, employee)
+    path = f"/api/requests/{request['id']}"
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    suppliers = client.get("/api/suppliers", headers=buyer).json()
+    for supplier in suppliers[:2]:
+        assert upload(client, buyer, request["id"], supplier["id"], "ready.md", quotation_text(ITEM)).status_code == 201
+    assert client.post(path + "/run", headers=buyer).status_code == 202
+    for _ in range(3):
+        assert tick(request["org_id"])
+    evidence = client.get(path, headers=approver).json()["workflow"]["stages"][2]["result"]
+    approval = {"action": "approve", "quote_id": evidence["recommended_quote_id"], "comment": "Verified the quote."}
+    assert client.post(path + "/review", headers=approver, json=approval).status_code == 200
+    proposal = client.post(path + "/order-proposal", headers=buyer)
+    assert proposal.status_code == 201, proposal.text
+    proposal_id = proposal.json()["id"]
+    confirm = f"/api/order-proposals/{proposal_id}/confirm"
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(days=40)
+
+    # Keep the draft proposal valid so the delivery check is exercised.
+    with connection(request["org_id"]) as db:
+        db.execute("update tool_proposals set expires_at=now()+interval '60 days' where id=%s", (proposal_id,))
+    with monkeypatch.context() as patch:
+        patch.setattr(ordering, "datetime", Later)
+        late = client.post(confirm, headers=buyer)
+        assert late.status_code == 409 and "delivery date" in late.json()["detail"]
+    supplier_id = proposal.json()["approved"]["supplier_id"]
+    with connection(request["org_id"]) as db:
+        db.execute("update suppliers set active=false where id=%s", (supplier_id,))
+    inactive = client.post(confirm, headers=buyer)
+    assert inactive.status_code == 409 and "inactive" in inactive.json()["detail"]
+    with connection(request["org_id"]) as db:
+        db.execute("update suppliers set active=true where id=%s", (supplier_id,))
+
+    reopened = {"comment": "Extend the delivery deadline and seek a fresh approval."}
+    assert client.post(path + "/return-approved", headers=approver, json=reopened).status_code == 403
+    assert client.post(path + "/return-approved", headers=buyer, json=reopened).json()["status"] == "draft"
+    assert client.post(confirm, headers=buyer).status_code == 409
+    edited = {
+        **{key: request[key] for key in ("title", "department", "priority", "budget", "items")},
+        "delivery_date": (datetime.now(timezone.utc) + timedelta(days=50)).date().isoformat(),
+    }
+    assert client.patch(path, headers=employee, json=edited).status_code == 200
+    assert client.post(path + "/submit", headers=employee).status_code == 200
+    assert client.post(path + "/run", headers=buyer).status_code == 202
+    for _ in range(3):
+        assert tick(request["org_id"])
+    assert client.post(path + "/review", headers=approver, json=approval).status_code == 200
+    refreshed = client.post(path + "/order-proposal", headers=buyer)
+    assert refreshed.status_code == 201 and refreshed.json()["id"] != proposal_id
+    assert client.post(confirm, headers=buyer).status_code == 409
+    issued = client.post(f"/api/order-proposals/{refreshed.json()['id']}/confirm", headers=buyer)
+    assert issued.status_code == 201
+    assert "approval_returned" in [entry["action"] for entry in issued.json()["snapshot"]["approval_history"]]

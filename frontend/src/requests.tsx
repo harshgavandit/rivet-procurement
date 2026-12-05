@@ -107,7 +107,7 @@ export function WorkflowTimeline({ workflow }: { workflow: Workflow }) {
   </div>)}</div>
 }
 
-type DialogName = 'document' | 'quote' | 'correct' | 'decision' | 'order'
+type DialogName = 'document' | 'quote' | 'correct' | 'decision' | 'order' | 'return_approved'
 type Proposal = { id: string; approved: Snapshot }
 
 export function RequestDetail({ user }: { user: User }) {
@@ -156,11 +156,14 @@ export function RequestDetail({ user }: { user: User }) {
           onClick={() => void run(() => send(`${path}/run`), 'Analysis queued. You can follow the stages below.')}><Play size={16} /> Run analysis</button>}
         {canBuy && row.workflow?.status === 'failed' && <button className="button primary" disabled={busy}
           onClick={() => void run(() => send(`/workflows/${row.workflow?.id}/retry`), 'Failed stage queued for retry.')}><Play size={16} /> Resume workflow</button>}
-        {canBuy && row.status === 'approved' && <button className="button primary" disabled={busy} onClick={() => {
+        {canBuy && row.status === 'approved' && <>
+          <button className="button secondary" disabled={busy} onClick={() => open('return_approved')}>Return to author</button>
+          <button className="button primary" disabled={busy} onClick={() => {
           open('order')
           setProposal(null)
           void run(async () => { setProposal(await send<Proposal>(`${path}/order-proposal`)) }, '', false)
-        }}><ClipboardCheck size={17} /> Prepare purchase order</button>}
+          }}><ClipboardCheck size={17} /> Prepare purchase order</button>
+        </>}
       </>} />
     <ErrorNotice message={dialog ? undefined : error || resource.error} /><Success message={success} />
     {verification && isReviewed && <section className="recommendation">
@@ -302,6 +305,16 @@ export function RequestDetail({ user }: { user: User }) {
         <Hint>This confirmation issues the order against the quote revision already approved by the reviewer.</Hint>
         <FormActions onCancel={close} label="Issue purchase order" busy={busy} />
       </form>}
+    </Modal>}
+    {dialog === 'return_approved' && <Modal title="Return approved request to author" onClose={close}>
+      <ErrorNotice message={error} />
+      <form className="stack" onSubmit={submit((form) => run(() => send(`${path}/return-approved`, {
+        comment: form.get('comment'),
+      }), 'Request returned to its author for edits and a new approval.'))}>
+        <Hint>The earlier approval stays in the history. The author must resubmit before a new order can be issued.</Hint>
+        <Field label="Reason for returning"><textarea name="comment" rows={4} required maxLength={2000} /></Field>
+        <FormActions label="Return request" onCancel={close} busy={busy} />
+      </form>
     </Modal>}
     {source && <DocumentViewer id={source.id} initialPage={source.page} onClose={() => setSource(null)} />}
   </>

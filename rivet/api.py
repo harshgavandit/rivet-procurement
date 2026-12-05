@@ -17,7 +17,7 @@ from .models import (
     Comment, Correction, Login, MemberInput, OrganizationInput, Payload, Question, RequestInput,
     Review, Settings, SupplierInput, TenantRole,
 )
-from .ordering import add_decision, issue, preview_order, propose, review
+from .ordering import add_decision, issue, preview_order, propose, reopen_approved, review
 from .security import BUYERS, User, admit, get_request, login, lookup, password_hash, require
 from .tools import dispatch, select_tool
 from .workflow import get_workflow, load_stages, queue, quotes_for
@@ -559,6 +559,16 @@ def order_preview(request_id: UUID, user: User):
 def draft_order(request_id: UUID, user: User):
     with connection(user["org_id"]) as db:
         return propose(db, user, request_id)
+
+
+class ReopenApproval(Payload):
+    comment: Comment
+
+
+@app.post("/api/requests/{request_id}/return-approved")
+def return_approved(request_id: UUID, body: ReopenApproval, user: User):
+    with connection(user["org_id"]) as db:
+        return reopen_approved(db, user, request_id, body.comment)
 
 
 @app.post("/api/order-proposals/{proposal_id}/confirm", status_code=201)
