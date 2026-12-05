@@ -2,6 +2,10 @@
 
 Rivet helps procurement teams turn purchase requests and supplier quotes into approved purchase orders. It reads quotations, works out the full landed cost, compares suppliers, and shows which company policies apply. A reviewer approves the chosen quote before a buyer can issue the order. All demo records are fictional.
 
+## Video walkthrough
+
+The seven-minute walkthrough shows a request from draft to purchase order, including the quote that tries to sway the recommendation. The final chapters show policy citations, AI usage, and the design decisions behind the app. The MP4 includes narration, English captions, and chapter markers. [Watch or download the walkthrough](docs/rivet-procurement-demo.mp4).
+
 ## Run locally
 
 You need Git and Docker Desktop with Docker Compose.
