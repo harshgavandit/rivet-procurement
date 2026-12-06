@@ -13,11 +13,12 @@ from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict
 
 from rivet import config
-from rivet.ai import AIError, Trace
+from rivet.ai.client import AIError, Trace
 from rivet.api import app
 from rivet.db import connection, migrate
-from rivet.evidence import extract_contract, extract_quote, read_upload
-from rivet.models import price
+from rivet.agents.extraction import extract_contract, extract_quote
+from rivet.services.documents import read_upload
+from rivet.domain.models import price
 from rivet.seed import DEMO_PASSWORD, quotation_text, seed
 from rivet.workflow import tick
 from tests.fixtures import text_pdf

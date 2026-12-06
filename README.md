@@ -64,6 +64,21 @@ The seed includes 3 organizations, 22 users, 36 suppliers, 66 requests, 84 quota
 
 See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 
+## Project layout
+
+| Location | What belongs there |
+| --- | --- |
+| [`frontend/src/app`](frontend/src/app) | Session flow, navigation, and styles. `frontend/src/main.tsx` starts React. |
+| [`frontend/src/features`](frontend/src/features) | Purchase requests, suppliers, orders, knowledge, workflow, and administration screens. |
+| [`frontend/src/shared`](frontend/src/shared) | HTTP client, shared types, hooks, and UI components. |
+| [`rivet/api`](rivet/api) | FastAPI setup, resource routes, and request and error handling. |
+| [`rivet/agents`](rivet/agents) and [`rivet/ai`](rivet/ai) | Extraction, supplier comparison, policy checks, and the shared OpenAI client and tools. |
+| [`rivet/services`](rivet/services) and [`rivet/domain`](rivet/domain) | Authentication, orders, documents, policy retrieval, validated models, and pricing. |
+| [`rivet/db`](rivet/db), [`rivet/seed.py`](rivet/seed.py), and [`rivet/workflow.py`](rivet/workflow.py) | PostgreSQL schema and tenant-scoped connections, synthetic seed data, and the background worker. |
+| [`tests`](tests), [`frontend/e2e`](frontend/e2e), and [`evaluation`](evaluation) | Backend unit and PostgreSQL integration tests, Playwright journeys, and AI evaluations. |
+
+Docker Compose and the [environment template](.env.example) live at the root. The frontend Docker image uses the [Nginx configuration](frontend/deploy/nginx.conf). The Python entry points remain `rivet.api:app`, `python -m rivet.db`, `python -m rivet.seed`, and `python -m rivet.workflow`.
+
 ## Decisions
 
 **What we chose**

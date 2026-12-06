@@ -4,13 +4,16 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from .ai import AIError, Trace
-from .db import connection, jsonb, set_scope
-from .evidence import QUOTE_EVIDENCE_VERSION, index_document, store_document
-from .knowledge_maintenance import refresh_policy_index
-from .models import QuoteData, money, price
-from .security import password_hash
-from .workflow import STAGES, compare, queue, quotes_for, verify
+from rivet.ai.client import AIError, Trace
+from rivet.db import connection, jsonb, set_scope
+from rivet.agents.extraction import QUOTE_EVIDENCE_VERSION
+from rivet.services.documents import store_document
+from rivet.services.knowledge import index_document
+from rivet.services.policy_index import refresh_policy_index
+from rivet.domain.models import QuoteData, money, price
+from rivet.services.auth import password_hash
+from rivet.agents.comparison import compare, verify
+from rivet.services.workflow_state import STAGES, queue, quotes_for
 
 DEMO_PASSWORD = "Rivet-demo-2026!"
 ORGS = [("meridian", "Meridian Fabrication"), ("keystone", "Keystone Thermal Works"),

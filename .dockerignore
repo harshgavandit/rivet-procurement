@@ -1,7 +1,8 @@
-.env*
-.git
-.venv
-**/node_modules
-**/dist
+**
+!Dockerfile
+!requirements.txt
+!rivet/
+!rivet/**/*.py
+!rivet/db/schema.sql
 **/__pycache__
-**/.pytest_cache
+**/.env*

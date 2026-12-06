@@ -1,4 +1,17 @@
 name: rivet
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile
+  env_file:
+    - path: .env
+      required: false
+
+x-backend-environment: &backend-environment
+  AI_MODE: ${AI_MODE:-auto}
+  DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
+
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -17,14 +30,10 @@ services:
       retries: 20
 
   bootstrap:
-    build: .
+    <<: *backend
     command: ["sh", "-c", "python -m rivet.db && python -m rivet.seed"]
-    env_file:
-      - path: .env
-        required: false
     environment:
-      AI_MODE: ${AI_MODE:-auto}
-      DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
+      <<: *backend-environment
       BOOTSTRAP_DATABASE_URL: postgresql://rivet:rivet-local@db:5432/rivet
       APP_DB_PASSWORD: rivet-app-local
     depends_on:
@@ -32,13 +41,8 @@ services:
         condition: service_healthy
 
   api:
-    build: .
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      AI_MODE: ${AI_MODE:-auto}
-      DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
+    <<: *backend
+    environment: *backend-environment
     depends_on:
       bootstrap:
         condition: service_completed_successfully
@@ -49,14 +53,9 @@ services:
       retries: 12
 
   worker:
-    build: .
+    <<: *backend
     command: ["python", "-m", "rivet.workflow"]
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      AI_MODE: ${AI_MODE:-auto}
-      DATABASE_URL: postgresql://rivet_app:rivet-app-local@db:5432/rivet
+    environment: *backend-environment
     depends_on:
       bootstrap:
         condition: service_completed_successfully

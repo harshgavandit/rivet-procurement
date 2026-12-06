@@ -24,9 +24,13 @@ npm run test:e2e
 
 The browser tests run against [the local app](http://127.0.0.1:8188). They create synthetic requests and knowledge documents while exercising the visible workflow. Set `RIVET_BROWSER_URL` to point at a different local app instance.
 
+The browser scenarios live in `frontend/e2e/`. GitHub Actions runs them in demo mode and also checks that the web proxy recovers after Compose replaces the API container.
+
 ## Backend tests
 
 Install Python 3.14. Run the suite against a separate PostgreSQL database so the tests can create and update records without changing the demo workspace.
+
+Run `python -m pytest -q tests/unit` with `AI_MODE=demo` for a quick check without PostgreSQL. The full command below also runs `tests/integration`, including the shared database setup in `tests/integration/conftest.py`.
 
 ```powershell
 docker compose exec db createdb -U rivet rivet_test
@@ -48,7 +52,7 @@ docker compose exec db createdb -U rivet rivet_demo_eval
 $env:AI_MODE = 'demo'
 $env:DATABASE_URL = 'postgresql://rivet_app:rivet-app-local@127.0.0.1:55438/rivet_demo_eval'
 $env:BOOTSTRAP_DATABASE_URL = 'postgresql://rivet:rivet-local@127.0.0.1:55438/rivet_demo_eval'
-.\.venv\Scripts\python -m evaluation.run --output evaluation/offline
+.\.venv\Scripts\python -m evaluation.run --output test-results/evaluation-offline
 ```
 
 ## Live AI evaluation
@@ -63,4 +67,4 @@ $env:BOOTSTRAP_DATABASE_URL = 'postgresql://rivet:rivet-local@127.0.0.1:55438/ri
 .\.venv\Scripts\python -m evaluation.run
 ```
 
-The run writes [a readable report](../evaluation/RESULTS.md) and [machine-readable results](../evaluation/results.json). Add `--output <directory>` to keep an earlier report. If you configured a different database port, update the two database URLs in the commands.
+The run writes [a readable report](../evaluation/RESULTS.md) and [machine-readable results](../evaluation/results.json). Add `--output test-results/evaluation-live` to keep the earlier report in place. The offline command can likewise write to `test-results/evaluation-offline`. Use `docker compose port db 5432` to check the published port before setting the two database URLs.

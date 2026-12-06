@@ -112,3 +112,11 @@ The highlighted instruction warning helps reviewers spot suspicious text. The wo
 - The demo and live modes use different search indexes. Startup refreshes existing document entries and keeps the earlier entries available until the replacement succeeds.
 - Documents are stored as extracted page text to support stable citations. Uploads must have usable text. Image-only PDF OCR, multi-currency conversions, external supplier messaging, and ERP integration are outside this synthetic workspace.
 - Demo accounts and PostgreSQL credentials are local assessment defaults. A deployment for real records would use HTTPS, managed secrets, restricted identity provisioning, network monitoring, and a document retention policy.
+
+## Where changes belong
+
+- Start with `rivet/api/routes/` for HTTP behavior such as upload forms, permissions, and response status codes. Cross-step operations such as issuing an order belong in `rivet/services/`.
+- The worker in `rivet/workflow.py` runs and retries saved steps. `rivet/services/workflow_state.py` loads and queues those steps. The agents in `rivet/agents/` read documents, score quotes, and verify policy.
+- `rivet/ai/client.py` owns provider calls and their usage records. `rivet/ai/tools.py` validates and dispatches the assistant’s three tools. `rivet/services/knowledge.py` indexes and retrieves scoped passages and verifies citations.
+- `rivet/db/schema.sql` defines PostgreSQL tables, policies, and schema upgrades. `rivet/domain/models.py` defines validated data and deterministic pricing. `rivet/config.py` reads Python settings.
+- `frontend/src/app/` joins the feature screens into one workspace. Put screen-specific UI in `frontend/src/features/` and move a component to `frontend/src/shared/` when multiple features use it.

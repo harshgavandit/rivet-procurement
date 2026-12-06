@@ -1,5 +1,12 @@
-node_modules
-dist
-test-results
-playwright-report
-.env*
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!deploy/
+!deploy/nginx.conf
+!src/
+!src/**
+**/.env*
