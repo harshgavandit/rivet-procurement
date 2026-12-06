@@ -4,11 +4,11 @@ from decimal import Decimal
 
 import pytest
 
-from rivet import config
-from rivet.ai.client import Trace
-from rivet.agents.extraction import EvidenceLine, ExtractedQuote, Term, extract_quote, literal_quote, reader_disagreements
-from rivet.ai.evidence import sanitized
-from rivet.seed import quotation_text
+from backend import config
+from backend.ai.client import Trace
+from backend.agents.extraction import EvidenceLine, ExtractedQuote, Term, extract_quote, literal_quote, reader_disagreements
+from backend.ai.evidence import sanitized
+from backend.seed import quotation_text
 
 ITEM = {"sku": "PX-1", "name": "Rotor", "quantity": 4}
 TEXT = quotation_text(ITEM, unit="31.20")

@@ -66,18 +66,20 @@ See the [request-to-order and system diagrams](docs/ARCHITECTURE.md).
 
 ## Project layout
 
+`frontend/` contains the React app. `backend/` contains the Python API, AI agents, order services, and database code.
+
 | Location | What belongs there |
 | --- | --- |
 | [`frontend/src/app`](frontend/src/app) | Session flow, navigation, and styles. `frontend/src/main.tsx` starts React. |
 | [`frontend/src/features`](frontend/src/features) | Purchase requests, suppliers, orders, knowledge, workflow, and administration screens. |
 | [`frontend/src/shared`](frontend/src/shared) | HTTP client, shared types, hooks, and UI components. |
-| [`rivet/api`](rivet/api) | FastAPI setup, resource routes, and request and error handling. |
-| [`rivet/agents`](rivet/agents) and [`rivet/ai`](rivet/ai) | Extraction, supplier comparison, policy checks, and the shared OpenAI client and tools. |
-| [`rivet/services`](rivet/services) and [`rivet/domain`](rivet/domain) | Authentication, orders, documents, policy retrieval, validated models, and pricing. |
-| [`rivet/db`](rivet/db), [`rivet/seed.py`](rivet/seed.py), and [`rivet/workflow.py`](rivet/workflow.py) | PostgreSQL schema and tenant-scoped connections, synthetic seed data, and the background worker. |
+| [`backend/api`](backend/api) | FastAPI setup, resource routes, and request and error handling. |
+| [`backend/agents`](backend/agents) and [`backend/ai`](backend/ai) | Extraction, supplier comparison, policy checks, and the shared OpenAI client and tools. |
+| [`backend/services`](backend/services) and [`backend/domain`](backend/domain) | Authentication, orders, documents, policy retrieval, validated models, and pricing. |
+| [`backend/db`](backend/db), [`backend/seed.py`](backend/seed.py), and [`backend/workflow.py`](backend/workflow.py) | PostgreSQL schema and tenant-scoped connections, synthetic seed data, and the background worker. |
 | [`tests`](tests), [`frontend/e2e`](frontend/e2e), and [`evaluation`](evaluation) | Backend unit and PostgreSQL integration tests, Playwright journeys, and AI evaluations. |
 
-Docker Compose and the [environment template](.env.example) live at the root. The frontend Docker image uses the [Nginx configuration](frontend/deploy/nginx.conf). The Python entry points remain `rivet.api:app`, `python -m rivet.db`, `python -m rivet.seed`, and `python -m rivet.workflow`.
+Docker Compose and the [environment template](.env.example) live at the root. The frontend Docker image uses the [Nginx configuration](frontend/deploy/nginx.conf). The Python entry points are `backend.api:app`, `python -m backend.db`, `python -m backend.seed`, and `python -m backend.workflow`.
 
 ## Decisions
 

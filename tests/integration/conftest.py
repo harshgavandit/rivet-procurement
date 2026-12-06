@@ -4,10 +4,10 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict
 
-from rivet import config
-from rivet.api import app
-from rivet.db import migrate
-from rivet.seed import DEMO_PASSWORD, seed
+from backend import config
+from backend.api import app
+from backend.db import migrate
+from backend.seed import DEMO_PASSWORD, seed
 
 
 @pytest.fixture(scope="module")

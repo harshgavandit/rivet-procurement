@@ -1,8 +1,8 @@
 import pytest
 
-from rivet.services import policy_index
-from rivet.ai.client import AIError, embedding_space
-from rivet.db import connection
+from backend.services import policy_index
+from backend.ai.client import AIError, embedding_space
+from backend.db import connection
 
 pytestmark = pytest.mark.postgres
 

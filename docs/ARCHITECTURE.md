@@ -115,8 +115,8 @@ The highlighted instruction warning helps reviewers spot suspicious text. The wo
 
 ## Where changes belong
 
-- Start with `rivet/api/routes/` for HTTP behavior such as upload forms, permissions, and response status codes. Cross-step operations such as issuing an order belong in `rivet/services/`.
-- The worker in `rivet/workflow.py` runs and retries saved steps. `rivet/services/workflow_state.py` loads and queues those steps. The agents in `rivet/agents/` read documents, score quotes, and verify policy.
-- `rivet/ai/client.py` owns provider calls and their usage records. `rivet/ai/tools.py` validates and dispatches the assistant’s three tools. `rivet/services/knowledge.py` indexes and retrieves scoped passages and verifies citations.
-- `rivet/db/schema.sql` defines PostgreSQL tables, policies, and schema upgrades. `rivet/domain/models.py` defines validated data and deterministic pricing. `rivet/config.py` reads Python settings.
+- Start with `backend/api/routes/` for HTTP behavior such as upload forms, permissions, and response status codes. Cross-step operations such as issuing an order belong in `backend/services/`.
+- The worker in `backend/workflow.py` runs and retries saved steps. `backend/services/workflow_state.py` loads and queues those steps. The agents in `backend/agents/` read documents, score quotes, and verify policy.
+- `backend/ai/client.py` owns provider calls and their usage records. `backend/ai/tools.py` validates and dispatches the assistant’s three tools. `backend/services/knowledge.py` indexes and retrieves scoped passages and verifies citations.
+- `backend/db/schema.sql` defines PostgreSQL tables, policies, and schema upgrades. `backend/domain/models.py` defines validated data and deterministic pricing. `backend/config.py` reads Python settings.
 - `frontend/src/app/` joins the feature screens into one workspace. Put screen-specific UI in `frontend/src/features/` and move a component to `frontend/src/shared/` when multiple features use it.

@@ -1,7 +1,7 @@
 import os
 import time
 
-from rivet import workflow
+from backend import workflow
 
 
 def test_worker_is_healthy_only_with_a_recent_heartbeat(tmp_path, monkeypatch):

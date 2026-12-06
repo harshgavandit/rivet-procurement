@@ -1,8 +1,8 @@
 **
 !Dockerfile
 !requirements.txt
-!rivet/
-!rivet/**/*.py
-!rivet/db/schema.sql
+!backend/
+!backend/**/*.py
+!backend/db/schema.sql
 **/__pycache__
 **/.env*

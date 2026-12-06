@@ -2,9 +2,9 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
-from rivet import config
-from rivet.agents import policy
-from rivet.agents.policy import PolicyNotes
+from backend import config
+from backend.agents import policy
+from backend.agents.policy import PolicyNotes
 
 
 def test_policy_notes_accept_only_known_quotes_and_exact_source_passages(monkeypatch):

@@ -31,7 +31,7 @@ services:
 
   bootstrap:
     <<: *backend
-    command: ["sh", "-c", "python -m rivet.db && python -m rivet.seed"]
+    command: ["sh", "-c", "python -m backend.db && python -m backend.seed"]
     environment:
       <<: *backend-environment
       BOOTSTRAP_DATABASE_URL: postgresql://rivet:rivet-local@db:5432/rivet
@@ -54,14 +54,14 @@ services:
 
   worker:
     <<: *backend
-    command: ["python", "-m", "rivet.workflow"]
+    command: ["python", "-m", "backend.workflow"]
     environment: *backend-environment
     depends_on:
       bootstrap:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "from rivet.workflow import worker_healthy; raise SystemExit(not worker_healthy())"]
+      test: ["CMD", "python", "-c", "from backend.workflow import worker_healthy; raise SystemExit(not worker_healthy())"]
       interval: 5s
       timeout: 4s
       retries: 12

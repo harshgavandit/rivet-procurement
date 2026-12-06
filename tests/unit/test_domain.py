@@ -7,16 +7,16 @@ import pytest
 from fastapi import HTTPException, UploadFile
 from pydantic import ValidationError
 
-from rivet import config
-from rivet.agents.comparison import compare, verify
-from rivet.agents.extraction import (
+from backend import config
+from backend.agents.comparison import compare, verify
+from backend.agents.extraction import (
     QUOTE_EVIDENCE_VERSION, EvidenceLine, Term, extract_quote, normalize_value, numeric_match, proven_line, proven_term,
 )
-from rivet.ai.client import Trace
-from rivet.ai.evidence import sanitized
-from rivet.domain.models import QuoteData, RequestInput, Settings, price
-from rivet.seed import quotation_text
-from rivet.services.documents import read_upload
+from backend.ai.client import Trace
+from backend.ai.evidence import sanitized
+from backend.domain.models import QuoteData, RequestInput, Settings, price
+from backend.seed import quotation_text
+from backend.services.documents import read_upload
 from tests.fixtures import text_pdf
 
 ITEM = {"sku": "PX-1", "name": "Rotor", "quantity": 4}

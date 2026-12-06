@@ -5,10 +5,10 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from rivet.ai.client import AIError
-from rivet.db import connection, migrate
-from rivet.seed import DEMO_PASSWORD, quotation_text
-from rivet.workflow import claim, run_stage, tick
+from backend.ai.client import AIError
+from backend.db import connection, migrate
+from backend.seed import DEMO_PASSWORD, quotation_text
+from backend.workflow import claim, run_stage, tick
 from tests.fixtures import text_pdf
 
 pytestmark = pytest.mark.postgres
@@ -319,7 +319,7 @@ def test_reviewer_returns_request_to_author_for_revision(client, roles):
 
 
 def test_changed_policy_needs_new_analysis_and_notes_need_confirmation(client, roles, monkeypatch):
-    from rivet import workflow
+    from backend import workflow
 
     employee, _ = roles["employee"]
     admin, _ = roles["admin"]
@@ -387,7 +387,7 @@ def test_new_analysis_compares_delivery_from_today(client, roles):
 
 
 def test_order_confirmation_requires_current_delivery_and_active_supplier(client, roles, monkeypatch):
-    from rivet.services import ordering
+    from backend.services import ordering
 
     employee, _ = roles["employee"]
     buyer, _ = roles["buyer"]
@@ -601,8 +601,8 @@ def test_search_text_is_matched_literally(client, roles):
 
 
 def test_worker_housekeeping_purges_expired_sessions_and_rate_windows(client, roles):
-    from rivet.services.auth import digest
-    from rivet.workflow import purge_expired
+    from backend.services.auth import digest
+    from backend.workflow import purge_expired
 
     _, buyer = roles["buyer"]
     with connection(bootstrap=True) as db:
