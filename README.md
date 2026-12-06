@@ -2,10 +2,6 @@
 
 Rivet helps procurement teams turn purchase requests and supplier quotes into approved purchase orders. It reads quotations, works out the full landed cost, compares suppliers, and shows which company policies apply. A reviewer approves the chosen quote before a buyer can issue the order. All demo records are fictional.
 
-## Video walkthrough
-
-The eight-minute walkthrough follows a request from draft to purchase order in live OpenAI mode. It shows organization sign-in, quote processing (including a quote that tries to sway the recommendation and one with a competing price), the saved workflow stages, supplier scoring, separation of duties during approval and issuance, order cancellation, cited policy answers, AI usage and cost, and the architecture decisions. It explains how to request a replacement after cancellation. The MP4 includes chapter markers, English captions, and an AI-generated voice reading the [narration script](docs/demo-script.md). [Watch or download the walkthrough](docs/rivet-procurement-demo.mp4).
-
 ## Run locally
 
 You need Git and Docker Desktop with Docker Compose.
@@ -83,7 +79,7 @@ Docker Compose and the [environment template](.env.example) live at the root. Th
 
 ## Decisions
 
-**What we chose**
+What I choose
 
 | Choice | Why |
 | --- | --- |
@@ -93,7 +89,7 @@ Docker Compose and the [environment template](.env.example) live at the root. Th
 | Evidence before trust | Rivet first checks the source for explicit commercial terms and competing amounts. In live mode, the model reads only the supported evidence passages. An uncertain layout, conflicting amount, or disagreement goes to a buyer for correction before the quote can be ranked. |
 | Separate duties | The approver cannot be the author or the buyer who ran the analysis. The buyer who issues the order cannot be the approver. This also applies to organization admins, who hold both buyer and reviewer permissions. |
 
-**What we skipped, and why**
+What I skipped, and why
 
 | Skipped | Why |
 | --- | --- |
@@ -110,6 +106,6 @@ Docker Compose and the [environment template](.env.example) live at the root. Th
 | Browser tests | Demo mode against Docker Compose | 6 passed. The suite follows a request through first issuance, cancellation, fresh approval, and replacement. It also covers supplier comparison, policy citations, mobile navigation, and administrator access. |
 | Browser tests | Live OpenAI mode against Docker Compose | The same 6 tests passed using the configured OpenAI model. In a separate manual check, the admin could approve the buyer's run but was blocked from approving their own run and from preparing the order they had approved. The buyer could prepare it. |
 | AI evaluation (offline) | `AI_MODE=demo` | 25 of 25 scenarios passed. Demo mode uses the fixture parser and hashed embeddings, so token and cost values are zero by design. |
-| AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 6, 2026, 26 of 26 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. The run recorded 13,846 tokens at an estimated $0.00259716. The competing-price scenario stopped before a model call. |
+| AI evaluation (live OpenAI) | `AI_MODE=openai` with a dedicated database | On December 6, 2026, 26 of 26 scenarios passed with `gpt-6-luna` and `text-embedding-3-small`. |
 
 See the [evaluation report](evaluation/RESULTS.md), [test commands](docs/TESTING.md), and [GitHub Actions runs](https://github.com/harshgavandit/rivet-procurement/actions).
